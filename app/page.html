@@ -225,7 +225,8 @@ function dayPage(r) {
 const ready = (ok, name, text, action) => h("li", {}, h("span", { class: "grow" }, h("strong", {}, name), h("br"), h("span", { class: ok ? "muted small" : "warn small" }, text)), action)
 const profileRow = () => ready(S.profile.ready, "Your profile", S.profile.ready ? "Filled in" : "Write who you are and what job you want, then save the file.",
   button("Open profile", () => act("/api/open", { what: "profile" }), "", { id: "o-profile" }))
-const claudeRow = () => ready(setup.claude.ok, "Claude", setup.claude.text, !setup.claude.ok && setup.claude.text !== "Not installed" && button("Sign in", () => act("/api/open", { what: "signin" }), "", { id: "o-signin" }))
+const signIn = (c, name) => ready(c.ok, name, c.text, !c.ok && !c.bb && c.text !== "Not installed" && button("Sign in", () => act("/api/open", { what: "signin" }), "", { id: "o-signin" }))
+const claudeRow = () => signIn(setup.claude, "Claude")
 const sparkRow = () => ready(setup.spark.ok, "Spark (your emails)", setup.spark.text)
 
 function collect(d, f) {
@@ -410,14 +411,14 @@ function settings() {
     h("section", {}, h("h2", {}, "Your files and apps"), h("ul", { class: "rows" }, profileRow(),
       ready(true, "Extra files", S.profile.files.length ? S.profile.files.map(f => f.name + (f.used ? "" : " (not named in profile.md, so not used)")).join(", ") : "None yet. Add your CV here, and write its file name in your profile.",
         button("Open folder", () => act("/api/open", { what: "folder" }), "", { id: "o-folder" })),
-      setup ? [claudeRow(), sparkRow(), ready(setup.browser.ok, "Browser for applying", setup.browser.text)] : h("li", { class: "muted small" }, "Checking Claude, Spark and Chrome…")))]
+      setup ? [claudeRow(), sparkRow(), setup.claude.bb && signIn(setup.login, "Claude for applying"), ready(setup.browser.ok, "Browser for applying", setup.browser.text)] : h("li", { class: "muted small" }, "Checking Claude, Spark and Chrome…")))]
 }
 
 // ---- start
 
 addEventListener("hashchange", async () => { hold = moving = false; say(""); await refresh(true); draw(true); if (["settings", "day"].includes(route().page)) loadSetup() })
 // Coming back from Terminal or the profile file: check again what is ready.
-addEventListener("focus", () => { refresh(); if (setup && (!setup.claude.ok || !setup.spark.ok || !setup.browser.ok)) loadSetup() })
+addEventListener("focus", () => { refresh(); if (setup && (!setup.claude.ok || !setup.login.ok || !setup.spark.ok || !setup.browser.ok)) loadSetup() })
 ;(async function poll() {
   await refresh()
   setTimeout(poll, S && facts(S.day).running ? 1000 : 4000)

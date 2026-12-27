@@ -87,6 +87,7 @@ def fails(work):
 
 
 s.description, s.time.sleep = no_internet, (lambda real: lambda n: real(min(n, .05)))(time.sleep)
+s.BB_FILE = root / "bb.json"
 s.prepare()
 world()
 assert fails(s.start_run), "an empty profile must stop the search"
@@ -122,6 +123,13 @@ assert s.find(day, office)["status"] == "Interview" and len(day["check_mails"]) 
 assert not s.Run.move(office, "Sent", {"date": "2999-01-02"}), "an email never moves a job back"
 out = subprocess.run([sys.executable, "-B", s.__file__, "status", office, "Closed"], capture_output=True, text=True)
 assert out.stdout == "Office manager: Closed\n", out
+
+# bb's key reaches the search, never the applying session.
+os.environ.update(ANTHROPIC_BASE_URL="http://127.0.0.1:9/x", BB_ACCOUNT_POOL_PARENT_TOKEN="KEY")
+s.use_bb()
+assert s.claude_env()["ANTHROPIC_AUTH_TOKEN"] == "KEY" and "ANTHROPIC_BASE_URL" not in s.claude_env(bb=False)
+assert s.BB_FILE.stat().st_mode & 0o077 == 0 and not s.claude_ready()["ok"]
+s.BB_FILE.unlink()
 
 # Bad input and damaged files.
 assert fails(lambda: s.set_job(office, {"title": "x"})) and fails(lambda: s.set_job("../../x-1", {"choice": "kept"}))

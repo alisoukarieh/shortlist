@@ -4,6 +4,7 @@
 python3 app/shortlist.py                      start the local web page
 python3 app/shortlist.py job ID               print one job (used by Claude)
 python3 app/shortlist.py status ID STATUS     change one status (used by Claude)
+python3 app/shortlist.py use-bb               use bb's Claude accounts (run it inside a bb thread)
 
 Everything is saved as files next to this folder. Only the standard library is used.
 """
@@ -36,6 +37,8 @@ APP = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("SHORTLIST_ROOT", APP.parent))
 DAYS, PROFILE = ROOT / "days", ROOT / "profile"
 SETTINGS, PROFILE_FILE = ROOT / "settings.json", PROFILE / "profile.md"
+# Outside this folder, so that a backup or a shared copy never holds the key.
+BB_FILE = Path.home() / "Library/Application Support/Shortlist/bb.json"
 PORT = int(os.environ.get("SHORTLIST_PORT", 8377))
 STATUSES = ["To send", "Sent", "Interview", "Closed"]
 STEPS = ["emails", "replies", "sites", "details", "ai"]
@@ -207,6 +210,23 @@ def profile_text():
 
 # ---------------------------------------------------------------- Claude
 
+def claude_env(bb=True):
+    """Always the same Claude account, no matter which program started Shortlist."""
+    env = {k: v for k, v in os.environ.items() if not re.match(r"ANTHROPIC_|CLAUDECODE|CLAUDE_CODE_", k)}
+    if bb and BB_FILE.exists():
+        saved = json.loads(BB_FILE.read_text(encoding="utf-8"))
+        env.update(ANTHROPIC_BASE_URL=saved["url"], ANTHROPIC_AUTH_TOKEN=saved["token"])
+    return env
+
+
+def use_bb():
+    url, token = os.environ.get("ANTHROPIC_BASE_URL", ""), os.environ.get("BB_ACCOUNT_POOL_PARENT_TOKEN")
+    if not token or urllib.parse.urlsplit(url).hostname not in ("127.0.0.1", "localhost"):
+        raise Problem("Run this inside a bb thread that uses bb's Claude accounts.")
+    BB_FILE.parent.mkdir(parents=True, exist_ok=True)
+    write_json(BB_FILE, {"url": url, "token": token})  # Only this Mac user can read the new file.
+
+
 def ask_claude(task, data, shape):
     """One question, one JSON answer. Claude gets no tools here, so text from the
     internet cannot make it do anything except write a wrong answer."""
@@ -219,7 +239,8 @@ def ask_claude(task, data, shape):
            "--system-prompt", "You help one person find a job. Answer only with the requested JSON."]
     try:
         with tempfile.TemporaryDirectory() as empty:
-            done = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=400, cwd=empty)
+            done = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=400, cwd=empty,
+                                  env=claude_env())
         reply = json.loads(done.stdout)
     except subprocess.TimeoutExpired:
         raise Problem("Claude took too long to answer.")
@@ -484,8 +505,10 @@ class Run:
     def start(self):
         try:
             self.profile, unread = profile_text()
-            if not checks()["claude"]["ok"]:
-                raise Problem("Claude is not signed in. Open Settings and press Sign in.")
+            claude = claude_ready()
+            if not claude["ok"]:
+                raise Problem(claude["text"] if claude.get("bb") else
+                              "Claude is not signed in. Open Settings and press Sign in.")
             for name in unread:
                 self.problem(name, "Shortlist cannot read text in this file.")
             for name in STEPS:
@@ -799,22 +822,40 @@ def browser():
                  if (base / f"{b}.app").exists()), None)
 
 
-def checks():
+def claude_login():
     try:
-        done = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True, timeout=30)
+        done = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True, timeout=30,
+                              env=claude_env(bb=False))
         signed_in = bool(json.loads(done.stdout).get("loggedIn"))
-        claude = {"ok": signed_in, "text": "Signed in" if signed_in else "Not signed in"}
+        return {"ok": signed_in, "text": "Signed in" if signed_in else "Not signed in"}
     except FileNotFoundError:
-        claude = {"ok": False, "text": "Not installed"}
+        return {"ok": False, "text": "Not installed"}
     except (ValueError, subprocess.TimeoutExpired):
-        claude = {"ok": False, "text": "Not signed in"}
+        return {"ok": False, "text": "Not signed in"}
+
+
+def claude_ready():
+    """For the daily search. Claude in Chrome does not work through bb, so applying needs claude_login()."""
+    if not BB_FILE.exists():
+        return claude_login()
+    if not shutil.which("claude"):
+        return {"ok": False, "text": "Not installed"}
+    url = urllib.parse.urlsplit(claude_env()["ANTHROPIC_BASE_URL"])
+    try:
+        socket.create_connection((url.hostname, url.port or 80), 3).close()
+        return {"ok": True, "text": "Connected through bb", "bb": True}
+    except OSError:
+        return {"ok": False, "text": "Open bb first. Shortlist uses its Claude accounts.", "bb": True}
+
+
+def checks():
     try:
         spark("accounts")
         mail = {"ok": True, "text": "Connected"}
     except Problem as e:
         mail = {"ok": False, "text": str(e)}
     name = browser()
-    return {"claude": claude, "spark": mail,
+    return {"claude": claude_ready(), "login": claude_login(), "spark": mail,
             "browser": {"ok": bool(name), "text": name or "Not installed. Needed for Apply with Claude."}}
 
 
@@ -835,7 +876,7 @@ def apply_with_claude(job_id):
     if not browser():
         raise Problem("Install Google Chrome and the Claude extension first. You can still open the job "
                       "and apply yourself.")
-    if not checks()["claude"]["ok"]:
+    if not claude_login()["ok"]:
         raise Problem("Claude is not signed in. Open Settings and press Sign in.")
     # Only the job number goes into the command. Text from the offer never does.
     command = shlex.join([
@@ -964,8 +1005,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                          "script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
-        self.end_headers()
-        self.wfile.write(body)
+        with contextlib.suppress(ConnectionError):  # The person closed the page.
+            self.end_headers()
+            self.wfile.write(body)
 
     def allowed(self):
         # Stops other websites from talking to this page through the browser.
@@ -1027,6 +1069,9 @@ def main(args):
         server.serve_forever()
     elif args[0] == "job" and len(args) == 2:
         print(json.dumps(find(load_day(job_date(args[1])), args[1]), ensure_ascii=False, indent=1))
+    elif args == ["use-bb"]:
+        use_bb()
+        print("Shortlist now uses bb's Claude accounts.")
     elif args[0] == "status" and len(args) >= 3:
         job = set_job(args[1], {"status": " ".join(args[2:])}, note="seen in Chrome")
         print(f"{job['title']}: {job['status']}")
