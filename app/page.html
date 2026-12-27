@@ -170,7 +170,7 @@ async function refresh(force) {
   const was = S && S.day.date === next.day.date && facts(S.day).running
   S = next; sig = text
   // The person watched the search until its end: show them the next step.
-  if (was && !facts(S.day).running && r.page === "day" && (!r.view || r.view === "collect") && !S.day.problems.length)
+  if (was && !facts(S.day).running && r.page === "day" && (!r.view || r.view === "collect") && !S.day.problems.length && !clicks(S.day).length)
     return location.hash = link(S.day.date, facts(S.day).removed.length ? "check" : "")
   draw()
 }
@@ -230,6 +230,18 @@ const signIn = (c, name) => ready(c.ok, name, c.text, !c.ok && !c.bb && c.text !
 const claudeRow = () => signIn(setup.claude, "Claude")
 const sparkRow = () => ready(setup.spark.ok, "Spark (your emails)", setup.spark.text)
 
+const clicks = d => d.run && d.run.clicks || []
+
+function clicksBox(d) {
+  const sites = clicks(d), able = setup && setup.login.ok && setup.browser.ok
+  return sites.length > 0 && h("section", { class: "box" }, h("h2", {}, `${count(sites.length, "company website")} ${sites.length === 1 ? "needs" : "need"} clicks`),
+    h("p", { class: "small" }, "Claude can click for you in Chrome and save the jobs. It only looks, and never applies. This is optional."),
+    h("ul", { class: "rows" }, sites.map(w => h("li", {}, h("span", { class: "grow" }, h("strong", {}, out(w.name, w.url) || w.name), h("br"), h("span", { class: "small" }, w.why)))),
+      setup && !setup.browser.ok && ready(false, "Chrome", "Install Chrome, then the Claude extension.", [out("Get Chrome", "https://www.google.com/chrome/", { class: "small" }), out("Get the extension", "https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn", { class: "small" })]),
+      setup && !setup.login.ok && signIn(setup.login, "Claude for Chrome")),
+    button("Read them with Claude", () => act("/api/read-websites", { day: d.date }), "primary", { id: "clicks", style: "margin-top:14px", disabled: !able }))
+}
+
 function collect(d, f) {
   // Spark is not in the list that stops a search: websites work without it.
   const missing = [!S.profile.ready && profileRow(), setup && !setup.claude.ok && claudeRow()].filter(Boolean)
@@ -249,6 +261,7 @@ function collect(d, f) {
     h("p", { class: "lead" }, f.running ? "This takes a few minutes. A Safari window opens and closes by itself: leave it open." : d.problems.length ? "The jobs that Shortlist found are saved. You can use them now, or try again." : "All the jobs are saved."),
     !f.running && d.date === S.today && first,
     d.problems.length > 0 && h("section", { class: "box" }, h("h2", {}, "What did not work"), h("ul", { class: "rows" }, d.problems.map(p => h("li", {}, h("span", { class: "grow" }, h("strong", {}, p.where), h("br"), h("span", { class: "small" }, p.text)))))),
+    !f.running && d.date === S.today && clicksBox(d),
     search && h("p", { class: "small", style: "margin-bottom:20px" }, h("strong", {}, "Words we search: "), search.words.join(", ") + (search.town ? `, around ${search.town}` : ""), h("span", { class: "muted" }, ". They come from your profile.")),
     Object.entries(parts).map(([title, names]) => h("section", {}, h("h2", {}, title), h("ul", { class: "rows" }, Object.entries(names).filter(([k]) => d.run.steps[k]).map(([k, name]) => {
       const s = d.run.steps[k], state = !f.running && s.state !== "done" && s.state !== "failed" ? "Not finished" : words[s.state]
@@ -418,7 +431,7 @@ function settings() {
     h("section", {}, h("h2", {}, "Your files and apps"), h("ul", { class: "rows" }, profileRow(),
       ready(true, "Extra files", S.profile.files.length ? S.profile.files.map(f => f.name + (f.used ? "" : " (not named in profile.md, so not used)")).join(", ") : "None yet. Add your CV here, and write its file name in your profile.",
         button("Open folder", () => act("/api/open", { what: "folder" }), "", { id: "o-folder" })),
-      setup ? [claudeRow(), sparkRow(), setup.claude.bb && signIn(setup.login, "Claude for applying"), ready(setup.browser.ok, "Browser for applying", setup.browser.text)] : h("li", { class: "muted small" }, "Checking Claude, Spark and Chrome…")))]
+      setup ? [claudeRow(), sparkRow(), setup.claude.bb && signIn(setup.login, "Claude for Chrome"), ready(setup.browser.ok, "Browser for Claude", setup.browser.text)] : h("li", { class: "muted small" }, "Checking Claude, Spark and Chrome…")))]
 }
 
 // ---- start

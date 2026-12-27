@@ -1,6 +1,7 @@
 # Help one person apply to one job
 
 These steps are for a request to apply to a job. For work on the code, read `README.md` instead.
+For a request to read company websites, follow `app/read-websites.md` instead.
 
 The person is not technical. Use short, plain sentences. Never show code or file paths unless they ask.
 

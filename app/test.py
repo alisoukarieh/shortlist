@@ -82,6 +82,10 @@ def website(url):
     visited.append(url)
     if "shut.example" in url and not in_safari:
         raise s.Blocked("The website blocked the visit.")
+    if "click.example" in url:
+        return "<button>Accept</button><div id=app></div>"
+    if "more.example" in url:
+        return "".join(f'<a href="/{n}">{n}</a>' for n in ("Cook more", "About", "Contact")) + "<button>Load more jobs</button>"
     if "example" in url:
         return '<a href="/list">See all jobs</a>' if url.endswith("/careers") else "".join(
             f'<a href="/{n}">{n} {url}</a>' for n in ("Cook", "About us", "Contact"))
@@ -171,6 +175,34 @@ assert day["run"]["search"] == {"words": ["office manager"], "town": "Paris", "a
 assert not any("talent.com" in u for u in visited) and any("lieux=75D" in u for u in visited)
 assert [day["run"]["steps"][x]["text"] for x in ("sites", "browser")] == ["2 new jobs", "4 new jobs"]
 assert len(run()["jobs"]) == 10, "a second search adds nothing twice"
+
+# Company websites that need clicks: Claude in Chrome gets them, and only them, and its file is checked.
+links = "".join(f'<a href="/{n}">{n}</a>' for n in ("Cook", "About", "Contact"))
+assert not s.site_offers("https://x.example/", lambda u: links + ("" if "p=2" in u else '<p><a href="/?p=2">Load more</a></p>'))[1]
+assert s.site_offers("https://x.example/", lambda u: links + '<p><a href="#">Voir plus d\'offres</a></p>')[1]
+s.write_json(s.SETTINGS, {**s.load_settings(), "boards_off": [b["name"] for b in s.BOARDS], "websites": [
+    {"name": n, "url": f"https://{n}.example/jobs"} for n in ("click", "more")]})
+day = run()
+assert day["problems"] == [] and [c["name"] for c in day["run"]["clicks"]] == ["click", "more"], day["run"]
+assert day["jobs"][-1]["title"] == "Cook more", "the first jobs are kept"
+opened = []
+s.open_terminal, s.browser = lambda name, command: opened.append(command), lambda: None
+assert fails(lambda: s.read_with_claude(TODAY)) and not opened, "no Chrome, no session"
+s.browser = lambda: "Google Chrome"
+s.CHROME_JOBS.parent.mkdir(exist_ok=True)
+s.read_with_claude(TODAY)
+assert "--chrome" in opened[0] and "example" not in opened[0]
+assert fails(lambda: s.add_from_chrome(TODAY)), "no file yet"
+good = {"website": "click", "title": "Baker", "company": "", "place": "Paris", "link": "https://click.example/1", "facts": ""}
+s.CHROME_JOBS.write_text(json.dumps({"read": ["click"], "jobs": [
+    good, good, {**good, "link": "javascript:alert(1)"}, {**good, "website": "evil", "link": "https://evil.example/"}, "x"]}))
+assert s.add_from_chrome(TODAY) == 1 and not s.CHROME_JOBS.exists()
+s.start_run(TODAY)
+while s.RUNNING.locked():
+    time.sleep(.05)
+day = s.load_day(TODAY)
+assert day["jobs"][-1]["title"] == "Baker" and day["jobs"][-1]["checked"] and day["jobs"][-1]["company"] == "click"
+assert [c["name"] for c in day["run"]["clicks"]] == ["more"] and day["run"]["steps"]["sites"]["state"] == "done"
 s.check_url = real_check
 
 # bb's key reaches the search, never the applying session.

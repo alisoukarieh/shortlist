@@ -13,7 +13,7 @@ Double-click `Start.command`. The page opens at http://127.0.0.1:8377.
 2. Install [Claude Code](https://claude.com/claude-code), then press **Sign in** in Settings. It needs a paid Claude plan.
    If you use bb, run `python3 app/shortlist.py use-bb` inside a bb thread instead. **Apply with Claude** still needs **Sign in**.
 3. Install Spark and turn on its command line tool. Turn on job alert emails on LinkedIn, Indeed and others.
-4. To use **Apply with Claude**, install Chrome and the
+4. To use **Apply with Claude** and **Read them with Claude**, install Chrome and the
    [Claude extension](https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn).
 
 ## Good to know
@@ -25,6 +25,8 @@ Double-click `Start.command`. The page opens at http://127.0.0.1:8377.
 - The first time, the Mac asks if Terminal can control Safari. Press **Allow**.
 - If a website asks if you are a person, answer in the Safari window, then press **Try again**.
 - Indeed and France Travail show only the start of a description. The card then has an **Open job** link.
+- Some company websites show their jobs only after a click. Collect lists them with a button: Claude opens them in Chrome,
+  clicks, and saves the jobs. It needs Chrome, the Claude extension and a direct Claude sign-in.
 - LinkedIn's rules do not allow automatic reading. Shortlist opens each job page once, without your account, and stops when LinkedIn says no.
 - Claude is told to never press Send. This is an instruction, not a lock, so watch the form.
 

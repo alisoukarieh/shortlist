@@ -4,6 +4,8 @@
 python3 app/shortlist.py                      start the local web page
 python3 app/shortlist.py job ID               print one job (used by Claude)
 python3 app/shortlist.py status ID STATUS     change one status (used by Claude)
+python3 app/shortlist.py websites DATE        print the websites that need clicks (used by Claude)
+python3 app/shortlist.py add DATE             save the jobs Claude found on them (used by Claude)
 python3 app/shortlist.py use-bb               use bb's Claude accounts (run it inside a bb thread)
 
 Everything is saved as files next to this folder. Only the standard library is used.
@@ -39,6 +41,7 @@ DAYS, PROFILE = ROOT / "days", ROOT / "profile"
 SETTINGS, PROFILE_FILE = ROOT / "settings.json", PROFILE / "profile.md"
 # Outside this folder, so that a backup or a shared copy never holds the key.
 BB_FILE = Path.home() / "Library/Application Support/Shortlist/bb.json"
+CHROME_JOBS = ROOT / ".run" / "chrome-jobs.json"
 PORT = int(os.environ.get("SHORTLIST_PORT", 8377))
 STATUSES = ["To send", "Sent", "Interview", "Closed"]
 STEPS = ["emails", "sites", "browser", "replies", "details", "ai"]
@@ -89,6 +92,10 @@ class Problem(Exception):
 
 class Blocked(Problem):
     """The website refuses programs. A real browser can still open it."""
+
+
+class NeedsClicks(Problem):
+    """The page opens, but its jobs show up only after a click. Claude in Chrome can do that."""
 
 
 # ---------------------------------------------------------------- files
@@ -370,7 +377,7 @@ def fetch(url):
 
 class Page(html.parser.HTMLParser):
     SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "template"}
-    BLOCK = {"p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr", "section", "ul", "dt", "dd"}
+    BLOCK = {"p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr", "section", "ul", "dt", "dd", "button"}
 
     def __init__(self, source, mark=None):
         """`mark` gives a link a short code, which then shows up in the text after that link."""
@@ -600,7 +607,7 @@ class Run:
         with editing(self.date) as day:
             day["problems"].append({"where": where, "text": text})
 
-    def start(self):
+    def start(self, steps=STEPS):
         try:
             self.profile, unread = profile_text()
             claude = claude_ready()
@@ -609,7 +616,7 @@ class Run:
                               "Claude is not signed in. Open Settings and press Sign in.")
             for name in unread:
                 self.problem(name, "Shortlist cannot read text in this file.")
-            for name in STEPS:
+            for name in steps:
                 self.step(name, "working")
                 try:
                     getattr(self, name)()
@@ -698,6 +705,8 @@ class Run:
             self.step(step, "working", f"{name}, {n + 1} of {len(places)}")
             try:
                 total += work()
+            except NeedsClicks:
+                pass  # Shown to the person in its own box, with a button.
             except Problem as e:
                 bad += 1
                 self.problem(name, str(e))
@@ -779,12 +788,17 @@ class Run:
 
     def site(self, site, read):
         try:
-            offers = site_offers(site["url"], read)
+            offers, more = site_offers(site["url"], read)
         except Blocked:
             if read is not fetch:
                 raise
             self.blocked.append(site)  # The Safari step tries it again.
             return 0
+        except NeedsClicks:
+            self.needs_clicks(site, "Shortlist sees no jobs on this page. Make sure it is the page that lists them.")
+            raise
+        if more:
+            self.needs_clicks(site, "This page has a button that shows more. Shortlist read only the first jobs.")
         seen = {j["link"] for d in all_days() for j in d["jobs"]}
         offers = [o for o in offers if o["link"] not in seen]
         if len(offers) > 1500:
@@ -801,11 +815,17 @@ class Run:
             {"profile": self.profile, "links": [{"n": i, "text": o["text"]} for i, o in enumerate(offers)]},
             obj(offers=INT, jobs=many(obj(n=INT, title=TEXT, company=TEXT, place=TEXT))))
         if not answer.get("offers"):
-            raise Problem("Shortlist found no jobs on this page. Use the page that lists the open jobs.")
+            self.needs_clicks(site, "Shortlist sees no jobs on this page. Make sure it is the page that lists them.")
+            raise NeedsClicks()
         found = [{**j, "company": j["company"] or site["name"], "source": site["name"],
                   "link": offers[j["n"]]["link"]} for j in answer["jobs"][:30] if 0 <= j["n"] < len(offers)]
         with editing(self.date) as day:
             return add_jobs(day, found)
+
+    def needs_clicks(self, site, why):
+        with editing(self.date) as day:
+            others = [c for c in day["run"].get("clicks", []) if c["name"] != site["name"]]
+            day["run"]["clicks"] = others + [{**site, "why": why}]
 
     # 4. Replies to applications
     def replies(self):
@@ -959,6 +979,10 @@ FEEDS = re.compile(r"(?P<greenhouse>(?:boards|job-boards)(?:\.eu)?\.greenhouse\.
 MORE = re.compile(r"^(next|suivante?|page suivante|›|»|>|\d{1,2})$|\b(all|open|view|see|our) (open )?(jobs|roles|positions|offers)\b|"
                   r"\b(toutes|voir|consulter|nos) (toutes )?(les |nos )?(offres|postes)\b", re.I)
 
+# A line of its own, so that a sentence with these words does not count.
+LOAD_MORE = re.compile(r"^((load|show|view|see) more( (jobs|roles|positions|offers|results))?|(charger|afficher|voir) (plus|davantage)"
+                       r"( d['’](offres|emplois|annonces)| de (postes|résultats))?)$", re.I | re.M)
+
 
 def feed(text):
     """Three common hiring systems offer a public list made for programs. None if the text names none of them."""
@@ -977,11 +1001,12 @@ def feed(text):
 
 
 def site_offers(url, read=fetch):
-    """The links on a careers page, then on up to 5 more pages of the same website that list jobs."""
+    """The links on a careers page, then on up to 5 more pages of the same website that list jobs.
+    Also says if a button hides more jobs."""
     found = feed(url)
     if found is not None:
-        return found
-    out, todo, done = {}, [url], set()
+        return found, False
+    out, todo, done, more = {}, [url], set(), False
     while todo and len(done) < 6:
         page = todo.pop(0)
         done.add(page)
@@ -994,42 +1019,52 @@ def site_offers(url, read=fetch):
         with contextlib.suppress(Problem, ValueError, KeyError, TypeError):  # Then the links are enough.
             found = feed(source)
             if found:
-                return found
-        for href, text in Page(source).links:
+                return found, False
+        content = Page(source)
+        hidden = bool(LOAD_MORE.search(content.text))
+        for href, text in content.links:
             text, link = re.sub(r"\s+", " ", text).strip(), clean_url(urllib.parse.urljoin(page, href).split("#")[0])
             if not link.startswith("http"):
                 continue
-            if MORE.search(text) and host(link) == host(url) and link not in done and link not in todo:
-                todo.append(link)
+            if (MORE.search(text) or LOAD_MORE.search(text)) and host(link) == host(url) and link not in done:
+                hidden = hidden and not LOAD_MORE.search(text)  # A real link needs no click.
+                if link not in todo:
+                    todo.append(link)
             if len(text) > 3:
                 out.setdefault(link, text[:200])
+        more = more or hidden
         time.sleep(1)
     if len(out) < 3:
-        raise Problem("Shortlist cannot read this page. Use the website's email alerts instead.")
-    return [{"text": text, "link": link} for link, text in out.items()]
+        raise NeedsClicks()
+    return [{"text": text, "link": link} for link, text in out.items()], more
 
 
 RUNNING = threading.Lock()
 
 
-def start_run():
-    date = dt.date.today().isoformat()
+def start_run(date=None):
+    """The daily search. With a date: only finish the jobs that Claude in Chrome added to that day."""
+    steps = ["details", "ai"] if date else STEPS
+    date = date or dt.date.today().isoformat()
     profile_text()
     if not RUNNING.acquire(blocking=False):
         return
     try:
         run = Run(date)
         with editing(date) as day:
-            day["problems"] = []
-            day["run"] = {"state": "running", "started": now(),
-                          "steps": {s: {"state": "waiting", "text": ""} for s in STEPS}}
+            if steps is STEPS:
+                day["problems"], day["run"] = [], {"started": now(), "steps": {}}
+            elif not day["run"]:
+                raise Problem("This day has no search.")
+            day["run"]["state"] = "running"
+            day["run"]["steps"].update({s: {"state": "waiting", "text": ""} for s in steps})
     except BaseException:
         RUNNING.release()
         raise
 
     def work():
         try:
-            run.start()
+            run.start(steps)
         finally:
             RUNNING.release()
     threading.Thread(target=work, daemon=True).start()
@@ -1085,7 +1120,7 @@ def checks():
         mail = {"ok": False, "text": str(e)}
     name = browser()
     return {"claude": claude_ready(), "login": claude_login(), "spark": mail,
-            "browser": {"ok": bool(name), "text": name or "Not installed. Needed for Apply with Claude."}}
+            "browser": {"ok": bool(name), "text": name or "Not installed. Claude needs it to click on websites and to fill in forms."}}
 
 
 def open_terminal(name, command):
@@ -1098,15 +1133,61 @@ def open_terminal(name, command):
     subprocess.run(["open", str(path)], check=True, timeout=20)
 
 
+def need_chrome():
+    if not browser():
+        raise Problem("Install Google Chrome and the Claude extension first. Until then, open the website yourself.")
+    if not claude_login()["ok"]:
+        raise Problem("Claude is not signed in. Open Settings and press Sign in.")
+
+
+def read_with_claude(date):
+    """Opens Claude in Chrome for the websites of this day that need clicks."""
+    if not (load_day(date)["run"] or {}).get("clicks"):
+        raise Problem("No website needs clicks.")
+    need_chrome()
+    CHROME_JOBS.unlink(missing_ok=True)
+    open_terminal("read-websites", shlex.join([
+        shutil.which("claude"), f"Read the company websites of {date}. Follow the steps in app/read-websites.md.", "--chrome",
+        "--allowedTools", "Read(./profile/**)", "Read(./app/read-websites.md)", "Edit(./.run/chrome-jobs.json)",
+        f"Bash(python3 app/shortlist.py websites {date})", f"Bash(python3 app/shortlist.py add {date})"]))
+
+
+def add_from_chrome(date):
+    """Claude read strangers' web pages to write this file, so nothing in it is taken on trust."""
+    try:
+        data = json.loads(CHROME_JOBS.read_text(encoding="utf-8"))
+        read, rows = set(data["read"]), [j for j in data["jobs"] if isinstance(j, dict)][:200]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Problem("The file .run/chrome-jobs.json is missing or not in the right form.")
+    with editing(date) as day:
+        clicks = (day["run"] or {}).get("clicks", [])
+        names = {c["name"] for c in clicks}
+        found = []
+        for j in rows:
+            if j.get("website") in names and re.match(r"https?://[^/]", str(j.get("link"))):
+                found.append({**j, "company": j.get("company") or j["website"], "source": j["website"],
+                              "link": clean_url(str(j["link"]))})
+        total = add_jobs(day, found)
+        if clicks:
+            day["run"]["clicks"] = [c for c in clicks if c["name"] not in read]
+    CHROME_JOBS.unlink()
+    if len(found) < len(rows):
+        print(f"{jobs(len(rows) - len(found))} left out: the website name or the link is wrong.")
+    return total
+
+
+def finish_in_app(date):
+    """Asks the open page's program to read and check the new jobs now. If it is closed, the next search does it."""
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/finish", json.dumps({"day": date}).encode(), {"X-Shortlist": "1"})
+    with contextlib.suppress(OSError):
+        urllib.request.urlopen(req, timeout=10).close()
+
+
 def apply_with_claude(job_id):
     job = find(load_day(job_date(job_id)), job_id)
     if job["choice"] != "kept":
         raise Problem("Keep this job first.")
-    if not browser():
-        raise Problem("Install Google Chrome and the Claude extension first. You can still open the job "
-                      "and apply yourself.")
-    if not claude_login()["ok"]:
-        raise Problem("Claude is not signed in. Open Settings and press Sign in.")
+    need_chrome()
     # Only the job number goes into the command. Text from the offer never does.
     command = shlex.join([
         shutil.which("claude"), f"Help me apply to job {job_id}. Follow the steps in AGENTS.md.", "--chrome",
@@ -1209,6 +1290,11 @@ def state(date):
 def act(path, body):
     if path == "/api/run":
         start_run()
+    elif path == "/api/finish":
+        day_path(body.get("day"))
+        start_run(body["day"])
+    elif path == "/api/read-websites":
+        read_with_claude(body.get("day"))
     elif path == "/api/job":
         set_job(body.get("id"), body.get("set") or {})
     elif path == "/api/apply":
@@ -1303,6 +1389,14 @@ def main(args):
         server.serve_forever()
     elif args[0] == "job" and len(args) == 2:
         print(json.dumps(find(load_day(job_date(args[1])), args[1]), ensure_ascii=False, indent=1))
+    elif args[0] == "websites" and len(args) == 2:
+        run = load_day(args[1])["run"] or {}
+        print(json.dumps({"websites": run.get("clicks", []), "search": run.get("search")}, ensure_ascii=False, indent=1))
+    elif args[0] == "add" and len(args) == 2:
+        total = add_from_chrome(args[1])
+        print(f"{jobs(total)} saved.")
+        if total:
+            finish_in_app(args[1])
     elif args == ["use-bb"]:
         use_bb()
         print("Shortlist now uses bb's Claude accounts.")
