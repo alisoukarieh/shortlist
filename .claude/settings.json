@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 app/shortlist.py *)",
+      "Edit(./settings.json)",
+      "Edit(./profile/**)",
+      "Edit(./documents/**)",
+      "Edit(./.run/chrome-jobs.json)"
+    ],
+    "deny": [
+      "Edit(./days/**)",
+      "Edit(./jobs.md)"
+    ]
+  }
+}
