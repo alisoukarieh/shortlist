@@ -670,7 +670,7 @@ class Run:
         answer = ask_claude(
             "DATA holds the links found on one careers page, and a person's profile. `offers`: how many of the "
             "links are job offers. `jobs`: the job offers whose title and place could suit this person, best "
-            "first, 15 at most. When unsure, include the job. Leave company or place empty if not shown.",
+            "first, 15 at most. Leave out jobs in places the person clearly cannot go to. When unsure, include the job. Leave company or place empty if not shown.",
             {"profile": self.profile, "links": [{"n": i, "text": o["text"]} for i, o in enumerate(offers)]},
             obj(offers=INT, jobs=many(obj(n=INT, title=TEXT, company=TEXT, place=TEXT))))
         if not answer.get("offers"):
@@ -730,7 +730,8 @@ class Run:
                 "fit: false only when the job clearly breaks something the profile asks for or refuses, or needs "
                 "experience the person clearly does not have. When unsure, true.\n"
                 "reason: when fit is false, why, in 10 words or less. Otherwise empty.\n"
-                "contract, pay, hours, home (work from home): short values copied from the offer, at most 5 words. "
+                "contract (permanent, fixed-term and its length, freelance...), pay, hours (such as 35 a week, or full time), "
+                "home (work from home): short values from the offer in plain words, at most 5 words. "
                 f"If the offer does not say it, write exactly \"{UNKNOWN}\".\n"
                 "why: 1 or 2 short sentences on why it matches this person. Use only facts in the profile.\n"
                 "check: 0 to 2 short sentences on what the person should check first: a weak match, a missing pay, "
