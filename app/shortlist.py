@@ -6,7 +6,8 @@ python3 app/shortlist.py COMMAND
 find              look for jobs today, or finish what an earlier search today did not finish
 find again        look everywhere again
 find NAME         look at one website only, by its name
-show              write jobs.md and print the jobs to choose, the applications and the emails to check
+show              write jobs.md and print the jobs to choose, the applications, the emails to check, and what the
+                  profile still misses
 keep N...         the person wants these jobs
 drop N...         the person does not want these jobs ("drop rest": all the jobs not chosen yet)
 status N STATUS   To send, Sent, Interview or Closed
@@ -28,6 +29,7 @@ import html.parser
 import ipaddress
 import json
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -49,6 +51,9 @@ SETTINGS, PROFILE_FILE = ROOT / "settings.json", PROFILE / "profile.md"
 # Outside this folder, so that a backup or a shared copy never holds the key.
 BB_FILE = Path.home() / "Library/Application Support/Shortlist/bb.json"
 CHROME_JOBS = ROOT / ".run" / "chrome-jobs.json"
+START = ROOT / "Start.inetloc"
+# For careers pages without dates: when each link showed up for the first time.
+LINKS = DAYS / "links.json"
 STYLE, TABLE, DOCUMENTS = PROFILE / "writing-style.md", ROOT / "jobs.md", ROOT / "documents"
 STATUSES = ["To send", "Sent", "Interview", "Closed"]
 STEPS = {"emails": "Job emails", "sites": "Websites", "browser": "Websites in Safari", "replies": "Replies",
@@ -60,22 +65,25 @@ BROWSERS = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Arc", "Vivaldi"
 # one offer. `code` tells Claude where that link sits in the list. The ones with `safari` refuse programs,
 # so they open in the person's own browser, slowly and one page at a time. `closed`: the page of one offer
 # asks for a login (Indeed) or hides its text (France Travail), so only the search page is of use.
+# `ages`: the values of the website's own date filter, by number of days. `dates` finds the date of each job in the
+# code of the page, for a website that does not show it.
 # ponytail: French websites only. Add a line here for another country.
 BOARDS = [
-    {"name": "Meteojob", "host": "meteojob.com", "pages": 2, "job": r"/jobs/\d+", "code": "after each job title",
-     "url": "https://www.meteojob.com/jobs?what={words}&where={town}&page={page}"},
-    {"name": "Talent.com", "host": "talent.com", "pages": 2, "job": r"/view\?id=", "code": "at the end of each job",
-     "url": "https://fr.talent.com/jobs?k={words}&l={town}&date=7&p={page}"},
-    {"name": "Indeed", "host": "indeed.com", "pages": 1, "job": r"/(rc/clk|viewjob|pagead/clk)\?.*\bjk=",
+    {"name": "Meteojob", "ages": {1: 1, 3: 3, 7: 7, 30: 30}, "host": "meteojob.com", "pages": 2, "job": r"/jobs/\d+", "code": "after each job title",
+     "url": "https://www.meteojob.com/jobs?what={words}&where={town}&facetSince={age}&page={page}"},
+    {"name": "Talent.com", "ages": {1: 1, 3: 3, 7: 7, 30: 30}, "host": "talent.com", "pages": 2, "job": r"/view\?id=", "code": "at the end of each job",
+     "url": "https://fr.talent.com/jobs?k={words}&l={town}&date={age}&p={page}"},
+    {"name": "Indeed", "ages": {1: 1, 3: 3, 7: 7, 14: 14}, "host": "indeed.com", "pages": 1, "job": r"/(rc/clk|viewjob|pagead/clk)\?.*\bjk=",
      "code": "after each job title", "safari": True, "closed": True,
-     "url": "https://fr.indeed.com/jobs?q={words}&l={town}&fromage=7"},
-    {"name": "HelloWork", "host": "hellowork.com", "pages": 1, "job": r"/emplois/\d+", "safari": True,
+     "dates": r'"jobkey":"(\w+)".*?"pubDate":(\d+)',
+     "url": "https://fr.indeed.com/jobs?q={words}&l={town}&fromage={age}"},
+    {"name": "HelloWork", "ages": {1: "h", 3: "d", 7: "w", 30: "m"}, "host": "hellowork.com", "pages": 1, "job": r"/emplois/\d+", "safari": True,
      "code": "after each job title and company",
-     "url": "https://www.hellowork.com/fr-fr/emploi/recherche.html?k={words}&l={town}&d=w"},
-    {"name": "France Travail", "host": "francetravail.fr", "pages": 1, "job": r"/recherche/detail/\w+",
+     "url": "https://www.hellowork.com/fr-fr/emploi/recherche.html?k={words}&l={town}&d={age}"},
+    {"name": "France Travail", "ages": {1: 1, 3: 3, 7: 7, 14: 14, 31: 31}, "host": "francetravail.fr", "pages": 1, "job": r"/recherche/detail/\w+",
      "code": "at the end of each job", "safari": True, "closed": True,
      "url": "https://candidat.francetravail.fr/offres/recherche?motsCles={words}&lieux={area}"
-            "&offresPartenaires=true&emission=7"},
+            "&offresPartenaires=true&emission={age}"},
 ]
 DEFAULT_SETTINGS = {
     "model": "sonnet",
@@ -179,8 +187,6 @@ def all_days():
 
 def load_settings():
     """Claude edits this file for the person, so a mistake in it gets a clear answer."""
-    if not SETTINGS.exists():
-        write_json(SETTINGS, DEFAULT_SETTINGS)
     try:
         s = {**DEFAULT_SETTINGS, **json.loads(SETTINGS.read_text(encoding="utf-8"))}
         names = [norm(p["name"]) for p in BOARDS + s["websites"]]
@@ -235,6 +241,47 @@ def now():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+AGO = re.compile(r"(\d+|\ban?|\bune?)\s*\+?\s*(?:(sec\w*|min\w*)|(h|hours?|heures?)|(j|jours?|d|days?)|(sem\w*|w|weeks?)|"
+                 r"(mo|mois|months?)|(ans?|y|years?))\b", re.I)
+HOURS = [0, 1, 24, 7 * 24, 30 * 24, 365 * 24]
+
+
+def day_from(value):
+    """The local day when a job was posted, from what a website says. Empty if that is not clear."""
+    text, today = str(value or "").strip(), dt.datetime.now().astimezone()
+    try:
+        if re.fullmatch(r"\d{13}", text):
+            day = dt.datetime.fromtimestamp(int(text) / 1000)
+        elif re.match(r"\d{4}-\d\d-\d\d", text):
+            m = re.match(r"(.{10}[T ]\d\d:\d\d)[\d:.]*(Z|[+-]\d\d:?\d\d)$", text)
+            zone = m and m.group(2).replace("Z", "+0000").replace(":", "")
+            day = dt.datetime.strptime(m.group(1).replace("T", " ") + zone, "%Y-%m-%d %H:%M%z").astimezone() if m \
+                else dt.datetime.strptime(text[:10], "%Y-%m-%d")
+        elif re.search(r"aujourd|today|instant|just now", text, re.I):
+            day = today
+        elif re.search(r"avant-hier", text, re.I):
+            day = today - dt.timedelta(days=2)
+        elif re.search(r"\bhier\b|yesterday", text, re.I):
+            day = today - dt.timedelta(days=1)
+        else:
+            m = AGO.search(text)
+            if not m:
+                return ""
+            count = int(m.group(1)) if m.group(1).isdigit() else 1
+            day = today - dt.timedelta(hours=count * HOURS[m.lastindex - 2])
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return day.date().isoformat() if day.date() <= today.date() else ""
+
+
+def too_old(job):
+    """Before the days this search covers. `unsure`: the job was already on the page at the first visit."""
+    return job["posted"] < job.get("since", "") if job.get("posted") else bool(job.get("unsure"))
+
+
+OLD = {"checked": True, "removed": True, "old": True, "reason": "Posted before the days of this search."}
+
+
 # ---------------------------------------------------------------- profile
 
 def file_text(path):
@@ -262,6 +309,22 @@ def profile_files():
 def profile_ready():
     template = (APP / "profile-template.md").read_text(encoding="utf-8")
     return PROFILE_FILE.exists() and PROFILE_FILE.read_text(encoding="utf-8").strip() not in ("", template.strip())
+
+
+def profile_missing():
+    """What Claude still has to ask: the parts of the template that nobody filled in."""
+    def parts(path):
+        return dict(re.findall(r"^## (.+?)\s*\n(.*?)(?=^## |\Z)", path.read_text(encoding="utf-8"), re.S | re.M))
+    asked, given = parts(APP / "profile-template.md"), parts(PROFILE_FILE)
+    out = []
+    for title, body in asked.items():
+        fields = re.findall(r"^(.+):$", body, re.M)
+        text = given.get(title, "")
+        if fields:
+            out += [f for f in fields if not re.search(rf"^{re.escape(f)}:[ \t]*\S", text, re.M)]
+        elif text.strip() in ("", body.strip()):
+            out.append(title)
+    return out
 
 
 def profile_text():
@@ -536,9 +599,14 @@ class Safari:
         return source
 
 
+APPLICANTS = re.compile(r"^.{0,40}\b\d[\d ,.]*\+? (applicants?|candidats?|candidatures?)\b.{0,30}$", re.I | re.M)
+
+
 def description(url, read=fetch):
-    """The text of one job offer, or a Problem."""
+    """The text of one job offer and the day it was posted, or a Problem."""
     source = read(url)
+    count = APPLICANTS.search(Page(source).text)
+    count = count.group(0) + "\n" if count else ""
     for block in re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", source, re.S | re.I):
         try:
             data = json.loads(block, strict=False)
@@ -551,7 +619,7 @@ def description(url, read=fetch):
                 facts = {k: v for k, v in item.items() if k in (
                     "title", "hiringOrganization", "jobLocation", "jobLocationType", "baseSalary",
                     "employmentType", "workHours", "validThrough", "jobStartDate")}
-                return (json.dumps(facts, ensure_ascii=False)[:1500] + "\n" + about)[:9000]
+                return (count + json.dumps(facts, ensure_ascii=False)[:1500] + "\n" + about)[:9000], day_from(item.get("datePosted"))
     if host(url).endswith("linkedin.com"):
         # The rest of a LinkedIn page lists other jobs, which would mix up the facts.
         body = re.search(r'show-more-less-html__markup[^>]*>(.*?)</div>', source, re.S)
@@ -560,11 +628,12 @@ def description(url, read=fetch):
         facts = re.findall(r'description__job-criteria-item">(.*?)</li>', source, re.S)
         pay = re.search(r'class="[^"]*compensation__salary[^"]*"[^>]*>(.*?)</div>', source, re.S)
         extra = [Page(x).text.replace("\n", ": ") for x in facts + ([pay.group(1)] if pay else [])]
-        return ("\n".join(extra) + "\n" + Page(body.group(1)).text)[:9000]
+        posted = re.search(r'posted-time-ago__text[^>]*>([^<]*)', source)
+        return (count + "\n".join(extra) + "\n" + Page(body.group(1)).text)[:9000], day_from(posted and posted.group(1))
     text = Page(source).text
     if len(text) < 400 or (len(text) < 2500 and BLOCKED.search(text)):
         raise Problem("The website did not show the description.")
-    return text[:9000]
+    return text[:9000], ""
 
 
 def host(url):
@@ -600,22 +669,23 @@ def job_keys(job):
 
 
 def add_jobs(day, found):
-    """Adds only new jobs to an open day. Returns how many."""
+    """Adds only new jobs to an open day, and no job that is too old. Returns how many."""
     seen = set().union(*(job_keys(j) for d in all_days() for j in d["jobs"]), *(job_keys(j) for j in day["jobs"]))
     # Read from the raw text, so that a damaged day file still keeps its numbers.
     used = [int(n) for p in DAYS.glob("????-??-??.json") for n in re.findall(r'^\s*"id": (\d+)', p.read_text(encoding="utf-8", errors="replace"), re.M)]
     top = max(used + [j["id"] for j in day["jobs"]], default=0)
     count = 0
     for job in found:
-        job = {k: str(job.get(k) or "").strip()[:1500]
-               for k in ("title", "company", "place", "source", "facts", "link")}
-        if not job["title"] or job_keys(job) & seen:
+        job = {**{k: str(job.get(k) or "").strip()[:1500]
+                  for k in ("title", "company", "place", "source", "facts", "link", "since")},
+               "posted": day_from(job.get("posted")), "unsure": bool(job.get("unsure"))}
+        if not job["title"] or job_keys(job) & seen or (job["posted"] and too_old(job)):
             continue
         seen |= job_keys(job)
         day["jobs"].append({
             "id": top + count + 1, **job, "found": now(), "description": None,
             "details": None, "checked": False, "removed": False, "reason": "", "contract": UNKNOWN,
-            "pay": UNKNOWN, "hours": UNKNOWN, "home": UNKNOWN, "match": 0, "why": [], "check": [], "about": "",
+            "pay": UNKNOWN, "hours": UNKNOWN, "home": UNKNOWN, "match": 0, "why": [], "check": [], "about": "", "applicants": "",
             "choice": None, "status": "To send", "note": "", "status_at": None, "mail": None})
         count += 1
     return count
@@ -736,12 +806,20 @@ class Run:
         with editing(self.date) as day:
             day["run"]["finished"] = now()
 
-    def lookback(self, step):
-        """Days of email to read: since this step last worked, plus one day of margin."""
-        last = [d["date"] for d in all_days() if d["date"] < self.date and d["run"]
-                and d["run"]["steps"].get(step, {}).get("state") == "done"]
-        gap = (dt.date.fromisoformat(self.date) - dt.date.fromisoformat(last[0])).days if last else 6
-        return min(max(gap, 1) + 1, 30)
+    def since(self, key, first=0):
+        """The first day to cover: the last earlier day this step or place worked, so a skipped day is not lost and
+        the evening of that day counts too. Without one, today: Shortlist never looks for jobs from before its first use."""
+        def worked(run):
+            if key in STEPS:
+                return run["steps"].get(key, {}).get("state") == "done"
+            return key in run.get("done", []) and key.split("/", 1)[1] not in [c["name"] for c in run["clicks"]]
+        today = dt.date.fromisoformat(self.date)
+        last = next((d["date"] for d in all_days() if d["date"] < self.date and d["run"] and worked(d["run"])),
+                    (today - dt.timedelta(days=first)).isoformat())
+        return max(last, (today - dt.timedelta(days=30)).isoformat())
+
+    def days(self, since):
+        return (dt.date.fromisoformat(self.date) - dt.date.fromisoformat(since)).days + 1
 
     # 1. Job emails
     def emails(self):
@@ -749,13 +827,13 @@ class Run:
             return self.step("emails", "skipped", "Spark is not installed")
         self.step("emails", "working")
         read = {k for d in all_days() for k in d["alert_mails"]}
-        mails = {}
+        mails, since = {}, self.since("emails")
         for source in self.settings["emails"]:
             for sender in source["from"] if source["on"] else []:
-                found = spark("search", "--filter", f"from:{sender} newer_than:{self.lookback('emails')}d",
+                found = spark("search", "--filter", f"from:{sender} newer_than:{self.days(since)}d",
                               "--page-size", "100")
                 for m in found.get("emails") or []:
-                    if mail_key(m) not in read:
+                    if mail_key(m) not in read and day_from(m["date"]) >= since:
                         mails[mail_key(m)] = {**m, "source": source["name"] + " email"}
         links, items = [], []
         for key, m in mails.items():
@@ -768,7 +846,8 @@ class Run:
                 answer = ask_claude(
                     "Each email in DATA may contain job offers. List every job offer. Copy title, company and "
                     "place from the email. `link` is the code after the job title, for example L12. `facts` is "
-                    "any other fact the email gives about that job (pay, contract, hours), or an empty text. "
+                    "any other fact the email gives about that job (pay, contract, hours, when it was posted, number of "
+                    "applicants), or an empty text. "
                     "Do not list ads, salary pages, courses, or applications the person already sent. "
                     "Never invent anything.",
                     [{k: i[k] for k in ("email", "subject", "body")} for i in group],
@@ -782,7 +861,7 @@ class Run:
                 m, item = re.fullmatch(r"L(\d+)", job.get("link", "")), by_number.get(job.get("email"))
                 if item:
                     good = m and 0 < int(m.group(1)) <= len(links)
-                    found.append({**job, "source": item["source"],
+                    found.append({**job, "source": item["source"], "since": since,
                                   "link": clean_url(links[int(m.group(1)) - 1]) if good else ""})
                     counts[item["key"]] += 1
             with editing(self.date) as day:
@@ -806,7 +885,7 @@ class Run:
         for n, place in enumerate(places):
             self.step(step, "working", f"{place['name']}, {n + 1} of {len(places)}")
             try:
-                total += (self.board if "host" in place else self.site)(place, read)
+                total += (self.board if "host" in place else self.site)(place, read, self.since(f"{step}/{place['name']}"))
             except NeedsClicks:
                 pass  # Saved in its own list. Reading it again without clicks gives nothing.
             except Offline:
@@ -843,16 +922,17 @@ class Run:
         print(f"Search words: {', '.join(words)}. Town: {saved['town'] or 'none'}", flush=True)
         return saved
 
-    def board(self, board, read):
+    def board(self, board, read, since):
         """Searches one job website with each job title, then lets Claude keep the offers that could suit."""
         search, codes, results, shown, stop = self.search(), {}, [], 0, False
-        seen = {j["link"] for d in all_days() for j in d["jobs"]}
+        seen, dates, empty = {j["link"] for d in all_days() for j in d["jobs"]}, {}, False
+        age = next((v for n, v in board["ages"].items() if n >= self.days(since)), list(board["ages"].values())[-1])
 
         for words in search["words"]:
             if stop:
                 break
             for page in range(1, board["pages"] + 1):
-                url = board["url"].format(page=page, area=search["area"], words=urllib.parse.quote_plus(words),
+                url = board["url"].format(age=age, page=page, area=search["area"], words=urllib.parse.quote_plus(words),
                                           town=urllib.parse.quote_plus(search["town"]))
                 here = set()
 
@@ -860,10 +940,15 @@ class Run:
                     link = clean_url(urllib.parse.urljoin(url, href))
                     if re.search(board["job"], href) and host(link).endswith(board["host"]):
                         here.add(link)
-                        return None if link in seen else codes.setdefault(link, f"L{len(codes) + 1}")
+                        # Indeed hides false links in its page. The list of dates does not have them.
+                        old = bool(dates) and dates.get(link.rpartition("=")[2], "") < since
+                        return None if old or link in seen else codes.setdefault(link, f"L{len(codes) + 1}")
                 known = len(codes)
                 try:
-                    text = Page(read(url), mark).text
+                    source = read(url)
+                    if "dates" in board:
+                        dates.update((k, day_from(v)) for k, v in re.findall(board["dates"], source, re.S))
+                    text = Page(source, mark).text
                 except Problem as e:
                     if isinstance(e, Offline) or not results:
                         raise
@@ -871,12 +956,13 @@ class Run:
                     stop = True
                     break
                 shown += len(here)
+                empty = empty or bool(NO_JOBS.search(text))
                 if len(codes) > known:
                     results.append({"searched": words, "page": text[:25000]})
                 time.sleep(1)
                 if len(here) < 10:
                     break  # A short page is the last one.
-        if not shown:
+        if not shown and not empty:
             raise Problem(f"The website showed no jobs for: {', '.join(search['words'])}.")
         links, found = {code: link for link, code in codes.items()}, []
         for group in batches(results, 60000, 8):
@@ -886,15 +972,19 @@ class Run:
                 "first, 15 at most, each job once. List only jobs that have a code. Leave out jobs in places the "
                 "person clearly cannot go to. When unsure, include the job. Copy title, company and place from the "
                 "page. `link` is the code, for example L12. `facts` is all that the page says about this one job: pay, "
-                "contract, hours, and the start of the description. Never invent anything.",
+                "contract, hours, number of applicants, and the start of the description. `posted` is the text that says when "
+                "this job was posted, such as \"il y a 3 jours\", copied exactly, or a full date as YYYY-MM-DD, or an empty text. Never invent anything.",
                 {"profile": self.profile, "results": group},
-                obj(jobs=many(obj(title=TEXT, company=TEXT, place=TEXT, link=TEXT, facts=TEXT))))
-            found += [{**j, "link": links[j["link"].strip("[]")], "source": board["name"]}
-                      for j in answer.get("jobs", [])[:15] if j["link"].strip("[]") in links]
+                obj(jobs=many(obj(title=TEXT, company=TEXT, place=TEXT, link=TEXT, facts=TEXT, posted=TEXT))))
+            for j in answer.get("jobs", [])[:15]:
+                link = links.get(j["link"].strip("[]"))
+                if link:
+                    found.append({**j, "link": link, "source": board["name"], "since": since,
+                                  "posted": dates.get(link.rpartition("=")[2]) or j["posted"]})
         with editing(self.date) as day:
             return add_jobs(day, found)
 
-    def site(self, site, read):
+    def site(self, site, read, since):
         try:
             offers, more = site_offers(site["url"], read)
         except Blocked:
@@ -904,17 +994,24 @@ class Run:
                 day["run"]["safari"] = sorted({*day["run"]["safari"], site["name"]})
             return 0
         except NeedsClicks:
-            self.needs_clicks(site, "Shortlist sees no jobs on this page. Make sure it is the page that lists them.")
+            self.needs_clicks(site, since, "Shortlist sees no jobs on this page. Make sure it is the page that lists them.")
             raise
         if more:
-            self.needs_clicks(site, "This page has a button that shows more. Shortlist read only the first jobs.")
+            self.needs_clicks(site, since, "This page has a button that shows more. Shortlist read only the first jobs.")
+        # Most careers pages show no dates, so a link that was not there before is a new job.
+        saved = json.loads(LINKS.read_text(encoding="utf-8")) if LINKS.exists() else {}
+        undated, known = [o["link"] for o in offers if not o.get("posted")], saved.get(site["url"])
+        first = bool(undated) and known is None
+        saved[site["url"]] = {**{link: "" if first else self.date for link in undated}, **(known or {})}
         seen = {j["link"] for d in all_days() for j in d["jobs"]}
-        offers = [o for o in offers if o["link"] not in seen]
+        offers = [o for o in offers if o["link"] not in seen
+                  and (first or (o.get("posted") or saved[site["url"]].get(o["link"], "")) >= since)]
         if len(offers) > 1500:
             self.problem(site["name"], "This page lists more than 1,500 links. Shortlist read the first 1,500. "
                                        "Add a page with fewer jobs, for example one town.")
             offers = offers[:1500]
         if not offers:
+            write_json(LINKS, saved)
             return 0
         answer = ask_claude(
             "DATA holds the links found on one careers page, and a person's profile. `offers`: how many of the "
@@ -923,18 +1020,19 @@ class Run:
             "job. Leave company or place empty if not shown.",
             {"profile": self.profile, "links": [{"n": i, "text": o["text"]} for i, o in enumerate(offers)]},
             obj(offers=INT, jobs=many(obj(n=INT, title=TEXT, company=TEXT, place=TEXT))))
-        if not answer.get("offers"):
-            self.needs_clicks(site, "Shortlist sees no jobs on this page. Make sure it is the page that lists them.")
+        if first and not answer.get("offers"):
+            self.needs_clicks(site, since, "Shortlist sees no jobs on this page. Make sure it is the page that lists them.")
             raise NeedsClicks()
-        found = [{**j, "company": j["company"] or own_name(site), "source": site["name"],
-                  "link": offers[j["n"]]["link"]} for j in answer["jobs"][:30] if 0 <= j["n"] < len(offers)]
+        write_json(LINKS, saved)
+        found = [{**j, "company": j["company"] or own_name(site), "source": site["name"], "since": since,
+                  "unsure": first, **{k: offers[j["n"]].get(k) for k in ("link", "posted")}} for j in answer["jobs"][:30] if 0 <= j["n"] < len(offers)]
         with editing(self.date) as day:
             return add_jobs(day, found)
 
-    def needs_clicks(self, site, why):
+    def needs_clicks(self, site, since, why):
         with editing(self.date) as day:
             others = [c for c in day["run"]["clicks"] if c["name"] != site["name"]]
-            day["run"]["clicks"] = others + [{**site, "why": why}]
+            day["run"]["clicks"] = others + [{**site, "why": why, "since": since}]
 
     # 4. Replies to applications
     def replies(self):
@@ -947,7 +1045,7 @@ class Run:
         mails = {}
         # Only emails that name one of these companies ever leave the Mac.
         for company in {j["company"] for j in apps if len(norm(j["company"])) > 1}:
-            for m in spark("search", company.lstrip("-"), "--filter", f"newer_than:{self.lookback('replies')}d").get("matches") or []:
+            for m in spark("search", company.lstrip("-"), "--filter", f"newer_than:{self.days(self.since('replies', 6))}d").get("matches") or []:
                 sender = " ".join(f"{x['name']} {x['email']}" for x in m["from"])
                 named = f" {norm(company)} " in f" {norm(sender + ' ' + m['subject'] + ' ' + (m['body'] or ''))} "
                 if named and mail_key(m) not in read:
@@ -1014,7 +1112,7 @@ class Run:
             if todo:
                 self.step("details", "working", f"{len(todo)} to read")
             for job in todo:
-                site, text, state = host(job["link"]), None, "ok"
+                site, text, state, posted = host(job["link"]), None, "ok", ""
                 try:
                     if not job["link"]:
                         raise Problem("The offer has no link.")
@@ -1022,7 +1120,7 @@ class Run:
                         raise Problem("The website does not show the description.")
                     if len(errors.get(site, [])) > 1:
                         raise errors[site][-1]  # Two failures are enough. Leave this website alone.
-                    text = description(job["link"], safari.read if site.endswith(hosts) else fetch)
+                    text, posted = description(job["link"], safari.read if site.endswith(hosts) else fetch)
                     ok += 1
                     time.sleep(1)  # One page per second, so websites are not overloaded.
                 except Offline:
@@ -1033,7 +1131,10 @@ class Run:
                     if state is None and len(errors[site]) == 1:
                         self.problem(STEPS["details"], str(e))
                 with editing(day_of(job["id"])) as day:
-                    find(day, job["id"]).update(description=text, details=state, tried=True)
+                    job = find(day, job["id"])
+                    job.update(description=text, details=state, tried=True, posted=posted or job.get("posted", ""))
+                    if state and not job["checked"] and too_old(job):
+                        job.update(OLD)
         self.step("details", "done", f"{ok} of {len(todo)} read" if todo else "nothing new")
 
     # 6. AI check
@@ -1051,9 +1152,12 @@ class Run:
                     continue
                 for number, facts in result.items():
                     with editing(day_of(number)) as day:
-                        find(day, number).update(facts)
+                        job = find(day, number)
+                        job.update({**facts, "posted": job.get("posted") or facts["posted"]})
+                        if too_old(job):
+                            job.update(OLD)
                     done += 1
-                    passed += not facts["removed"]
+                    passed += not job["removed"]
         if failed or done < len(todo):
             raise failed or Problem("Claude skipped some jobs.")
         self.step("ai", "done", f"{passed} good, {done - passed} removed" if todo else "nothing new")
@@ -1074,18 +1178,23 @@ class Run:
                 "a short contract, a start date.\n"
                 "about: what the person would do all day, in 45 words or less. If there is no description, leave "
                 "it empty.\n"
+                "posted: when the offer was posted, as YYYY-MM-DD, or its own words such as \"3 days ago\". Empty if it "
+                "does not say.\n"
+                "applicants: how many people applied, such as 45 or 200+. Empty if the offer does not say. \"Be among the "
+                "first 25 applicants\" is not a number of applicants.\n"
                 "Talk to the person as \"you\". Use plain words and no job-ad language. Write in English, unless "
                 "the profile asks for another language. Never invent a fact.",
                 {"profile": self.profile, "jobs": group},
                 obj(jobs=many(obj(id=INT, fit=BOOL, reason=TEXT, match=INT, contract=TEXT, pay=TEXT, hours=TEXT, home=TEXT,
-                                  why=many(TEXT), check=many(TEXT), about=TEXT))))
+                                  why=many(TEXT), check=many(TEXT), about=TEXT, posted=TEXT, applicants=TEXT))))
         except Problem as e:
             return e
         ids = {j["id"] for j in group}
         return {a["id"]: {
             "checked": True, "removed": not a["fit"], "reason": a["reason"], "match": min(max(a["match"], 1), 5),
             **{k: a[k].strip() or UNKNOWN for k in ("contract", "pay", "hours", "home")},
-            "why": a["why"][:2], "check": a["check"][:2], "about": a["about"]}
+            "why": a["why"][:2], "check": a["check"][:2], "about": a["about"], "posted": day_from(a["posted"]),
+            "applicants": a["applicants"].strip()[:20] if re.search(r"\d", a["applicants"]) else ""}
             for a in answer.get("jobs", []) if a.get("id") in ids}
 
 
@@ -1120,6 +1229,9 @@ LOAD_MORE = re.compile(r"^((load|show|view|see) more( (jobs|roles|positions|offe
                        r"( d['’](offres|emplois|annonces)| de (postes|résultats))?)$", re.I | re.M)
 
 
+NO_JOBS = re.compile(r"\b(aucune?|0|no) (offres?|résultats?|emplois?|jobs?|results?)\b", re.I)
+
+
 def feed(text):
     """Three common hiring systems offer a public list made for programs. None if the text names none of them."""
     m = FEEDS.search(text)
@@ -1128,12 +1240,14 @@ def feed(text):
     name = next(x for x in (m.group(2), m.group(4), m.group(6)) if x)
     if m.group("greenhouse"):
         data = json.loads(fetch(f"https://boards-api.greenhouse.io/v1/boards/{name}/jobs"))
-        return [{"text": f"{j['title']} | {j['location']['name']}", "link": j["absolute_url"]} for j in data["jobs"]]
+        return [{"text": f"{j['title']} | {j['location']['name']}", "link": j["absolute_url"],
+                 "posted": day_from(j.get("first_published"))} for j in data["jobs"]]
     if m.group("ashby"):
         data = json.loads(fetch(f"https://api.ashbyhq.com/posting-api/job-board/{name}"))
-        return [{"text": f"{j['title']} | {j['location']}", "link": j["jobUrl"]} for j in data["jobs"]]
+        return [{"text": f"{j['title']} | {j['location']}", "link": j["jobUrl"], "posted": day_from(j.get("publishedAt"))} for j in data["jobs"]]
     data = json.loads(fetch(f"https://api.{'eu.' if '.eu.' in m.group('lever') else ''}lever.co/v0/postings/{name}?mode=json"))
-    return [{"text": f"{j['text']} | {j['categories'].get('location', '')}", "link": j["hostedUrl"]} for j in data]
+    return [{"text": f"{j['text']} | {j['categories'].get('location', '')}", "link": j["hostedUrl"],
+             "posted": day_from(j.get("createdAt"))} for j in data]
 
 
 def site_offers(url, read=fetch):
@@ -1217,7 +1331,7 @@ def checks():
     s = load_settings()
     return {"claude for the search": claude_ready()["text"], "claude for Chrome": claude_login()["text"],
             "spark (emails)": mail, "browser for the Claude extension": browser() or "Not installed",
-            "profile": "Filled in" if profile_ready() else "Empty",
+            "profile": "Filled in" if profile_ready() else "Empty", "still to ask for the profile": profile_missing(),
             "files in the profile folder": {f["name"]: "used" if f["used"] else "not named in profile.md" for f in profile_files()},
             "job websites": {b["name"]: b["name"] not in s["boards_off"] for b in BOARDS},
             "your websites": [w["name"] for w in s["websites"]], "job emails": {e["name"]: e["on"] for e in s["emails"]},
@@ -1238,12 +1352,13 @@ def add_from_chrome(date):
         raise Problem("The file .run/chrome-jobs.json is missing or not in the right form.")
     with editing(date) as day:
         clicks = (day["run"] or {}).get("clicks", [])
-        sites = {c["name"]: own_name(c) for c in clicks}
-        sites[BY_HAND] = ""
+        sites = {**{c["name"]: c for c in clicks}, BY_HAND: {"name": "", "company": False}}
         found = []
         for j in rows:
             if j.get("website") in sites and re.match(r"https?://[^/]", str(j.get("link"))):
-                found.append({**j, "company": j.get("company") or sites[j["website"]], "source": j["website"],
+                site = sites[j["website"]]
+                found.append({**j, "company": j.get("company") or own_name(site), "source": j["website"],
+                              "since": site.get("since", ""), "unsure": False,
                               "link": clean_url(str(j["link"]))})
         total = add_jobs(day, found)
         if clicks:
@@ -1294,10 +1409,11 @@ def write_table():
 
     def offers(title, rows):
         if rows:
+            extra = [k for k in ("posted", "applicants") if any(j.get(k) for j in rows)]
             parts.extend([f"## {title} ({len(rows)})", md_table(
-                ["No.", "Match", "Job", "Company", "Place", "Contract and pay", "Why it fits", "Check first"],
+                ["No.", "Match", "Job", "Company", "Place", *(k.capitalize() for k in extra), "Contract and pay", "Why it fits", "Check first"],
                 [[str(j["id"]), f"{j['match']}/5" if j["match"] else "", md_link(j["title"], j["link"]), cell(j["company"]),
-                  cell(j["place"]), cell(", ".join(x for x in (j["contract"], j["pay"]) if x != UNKNOWN) or UNKNOWN),
+                  cell(j["place"]), *(cell(j.get(k)) for k in extra), cell(", ".join(x for x in (j["contract"], j["pay"]) if x != UNKNOWN) or UNKNOWN),
                   cell(" ".join(j["why"])), cell(" ".join(j["check"]))] for j in rows])])
     offers("New jobs", [j for j in open_jobs if j["id"] in newest])
     offers("Jobs from earlier days", [j for j in open_jobs if j["id"] not in newest])
@@ -1321,7 +1437,7 @@ def write_table():
              for n, (_, m) in enumerate(mails, 1)])]
     text = "\n\n".join(parts) + "\n"
     since = (dt.date.today() - dt.timedelta(days=7)).isoformat()
-    removed = [j for d in days for j in d["jobs"] if d["date"] >= since and j["removed"] and j["choice"] is None]
+    removed = [j for d in days for j in d["jobs"] if d["date"] >= since and j["removed"] and j["choice"] is None and not j.get("old")]
     more = "" if not removed else f"\n## Removed by the AI check, last 7 days ({len(removed)})\n\n" + md_table(
         ["No.", "Job", "Company", "Why"],
         [[str(j["id"]), md_link(j["title"], j["link"]), cell(j["company"]), cell(j["reason"])] for j in removed]) + "\n"
@@ -1334,6 +1450,11 @@ def report(run):
     write_table()
     days, day = all_days(), load_day(run.date)
     print(f"\n{len(to_choose(days))} jobs to choose from. The table is in jobs.md.")
+    keys = ["emails"] + [f"{'browser' if b.get('safari') else 'sites'}/{b['name']}" for b in BOARDS + run.settings["websites"]]
+    print(f"This search covers jobs posted since {min(map(run.since, keys))}. A website that is new here starts today.")
+    old = sum(bool(j.get("old")) for j in day["jobs"])
+    if old:
+        print(f"{old} older jobs are left out.")
     for p in day["problems"]:
         print(f"Problem. {p['where']}: {p['text']}")
     if day["run"]["clicks"]:
@@ -1370,6 +1491,13 @@ def prepare():
     for source, copy in (("profile-template.md", PROFILE_FILE), ("style-template.md", STYLE)):
         if not copy.exists():
             shutil.copy(APP / source, copy)
+    if not SETTINGS.exists():
+        write_json(SETTINGS, DEFAULT_SETTINGS)
+    # A double-click on this file opens the Claude app here. It holds the place of this folder, so each Mac makes its own.
+    link = plistlib.dumps({"URL": "claude://code/new?" + urllib.parse.urlencode(
+        {"q": "Hello", "folder": str(ROOT)}, quote_via=urllib.parse.quote)})
+    if not START.exists() or START.read_bytes() != link:
+        START.write_bytes(link)
 
 
 def numbers(args):
@@ -1401,7 +1529,9 @@ def main(args):
         run.finish()
         return report(run)
     if name == "show" and not rest:
-        return print(write_table())
+        print(write_table())
+        missing = profile_missing()
+        return print(f"Still to ask for the profile: {', '.join(missing)}." if missing else "The profile is complete.")
     if name == "websites" and not rest:
         run = click_day()["run"] or {}
         return print(json.dumps({"websites": run.get("clicks", []), "search": run.get("search")}, ensure_ascii=False, indent=1))

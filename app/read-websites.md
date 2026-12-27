@@ -3,17 +3,20 @@
 Shortlist could not read these websites, because their jobs show up only after a click. This needs browser tools
 (Claude in Chrome, or the browser of the Claude app). If you have none, tell the person, and give them the links.
 
-1. Run `python3 app/shortlist.py websites`. It prints the websites and the words to search.
+1. Run `python3 app/shortlist.py websites`. It prints the websites, the words to search, and `since`: the first day to cover.
 2. Read `profile/profile.md` and the files it names, to know which jobs could suit the person.
 3. Open the first website in a new tab. Find the list of open jobs.
 4. Click what you need to see the jobs: refuse the cookies, search, set a filter for the town, "Load more", "Next".
 5. Note the jobs whose title and place could suit the person, 30 at most. When unsure, include the job.
    You need the link of each job. If the list does not show it, open the job and copy its address.
+   Leave out jobs posted before `since`. If the list shows no date, open the job to look for it.
 6. Write the jobs of this website in `.run/chrome-jobs.json`, in this form. `website` is the exact name from step 1. `facts` is what the
-   website says about pay, contract, hours and the work, or an empty text. `read` lists the websites you read, also those with no good job.
+   website says about pay, contract, hours and the work, or an empty text.
+   `posted` is the day (YYYY-MM-DD) or the words of the website ("3 days ago"). Put the number of applicants in `facts`. Leave out what the website does not say.
+   `read` lists the websites you read, also those with no good job.
 
    ```json
-   {"read": ["Example"], "jobs": [{"website": "Example", "title": "", "company": "", "place": "", "link": "https://", "facts": ""}]}
+   {"read": ["Example"], "jobs": [{"website": "Example", "title": "", "company": "", "place": "", "link": "https://", "posted": "", "facts": ""}]}
    ```
 
 7. Run `python3 app/shortlist.py add` in the background. It saves the jobs and compares them with the profile.

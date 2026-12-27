@@ -1,9 +1,10 @@
-# Personal data stays on this Mac.
+# Personal files. Shortlist makes them on each Mac and needs them, but they must never go online.
 profile/
 days/
 documents/
 jobs.md
 settings.json
+Start.inetloc
 .run/
 .claude/*
 !.claude/settings.json

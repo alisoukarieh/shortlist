@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.dont_write_bytecode = True
 import shortlist as s
 
-TODAY = dt.date.today().isoformat()
+TODAY, YESTERDAY, BEFORE = ((dt.date.today() - dt.timedelta(days=n)).isoformat() for n in range(3))
 MAIL = {"account": "me", "date": s.now(), "flags": [], "id": 1, "subject": "3 new jobs",
         "from": [{"email": "jobalerts-noreply@linkedin.com", "name": "LinkedIn"}]}
 BODY = "\n".join(f"[{t}](https://www.linkedin.com/comm/jobs/view/{n}/?trk=x&otpToken=SECRET)" for n, t in
@@ -49,12 +49,13 @@ if "applications" in data:
 elif list(data) == ["profile"]: out = {"words": ["office manager", " "], "town": "Paris", "area": "75"}
 elif "results" in data:
     codes = re.findall(r"(\\w+) \\[(L\\d+)\\]", data["results"][0]["page"])
-    out = {"jobs": [{"title": t, "company": "", "place": "Paris", "facts": "", "link": c} for t, c in codes + [("Fake", "L99")]]}
+    out = {"jobs": [{"title": t, "company": "", "place": "Paris", "facts": "", "link": c, "posted": "Il y a 3 jours" if "Old" in t else "Aujourd'hui"} for t, c in codes + [("Fake", "L99")]]}
 elif "links" in data: out = {"offers": 1, "jobs": [{"n": l["n"], "title": l["text"], "company": "", "place": ""} for l in data["links"] if "Cook" in l["text"]]}
 elif "jobs" in data:
     out = {"jobs": [{"id": j["id"], "fit": "Night" not in j["title"], "match": 5 if "HR" in j["title"] else 9, "reason": "You do not want night work.", "contract": "Permanent",
         "pay": "€38,000 to €42,000", "hours": "35 a week", "home": "", "why": ["You did this job for 3 years.", "You speak French and English."],
-        "check": ["They want someone from 12 January."], "about": "You run the daily life of a 40-person office."} for j in data["jobs"]]}
+        "check": ["They want someone from 12 January."], "about": "You run the daily life of a 40-person office.",
+        "posted": "5 days ago" if "Stale" in j["title"] else "", "applicants": "45" if "HR" in j["title"] else "none"} for j in data["jobs"]]}
 else:
     rows = [("Office manager", "L1", 11), ("Night guard", "L2", 22), ("HR assistant", "L3", 33), ("Office manager", "L4", 11), ("Lost link", "L99", 44)]
     out = {"jobs": [{"email": 0, "title": t, "company": f"Company {n}", "place": "Paris", "link": l, "facts": ""} for t, l, n in rows]}
@@ -74,7 +75,7 @@ def world(replies=()):
 def offer(url, read=None):
     if url in trouble:
         raise trouble[url]
-    return "Run the office. " * 40
+    return "Run the office. " * 40, posted.get(url, "")
 
 
 def website(url):
@@ -91,13 +92,14 @@ def website(url):
         return "".join(f'<a href="/{n}">{n}</a>' for n in ("Cook more", "About", "Contact")) + "<button>Load more jobs</button>"
     if "example" in url:
         return '<a href="/list">See all jobs</a>' if url.endswith("/careers") else "".join(
-            f'<a href="/{n}">{n} {url}</a>' for n in ("Cook", "About us", "Contact"))
+            f'<a href="/{n}">{n} {url}</a>' for n in ("Cook", "About us", "Contact", *added))
     link = {"meteojob": "/jobs/5", "talent": "/view?id=6", "indeed": "/rc/clk?jk=7&x=1", "hellowork": "/fr-fr/emplois/8.html",
             "francetravail": "/offres/recherche/detail/9"}[s.host(url).split(".")[-2]]
-    return f'<nav><a href="{link}">menu</a></nav><a href="/other">Other</a><a href="{link}">Job{len(link)}</a>'
+    old = f'<a href="{link}1">Old</a>' if added else ""
+    return f'<nav><a href="{link}">menu</a></nav><a href="/other">Other</a><a href="{link}">Job{len(link)}</a>{old}'
 
 
-visited, in_safari, trouble = [], [], {}
+visited, in_safari, trouble, posted, added = [], [], {}, {}, []
 
 
 class FakeSafari(s.Safari):
@@ -129,7 +131,7 @@ def fails(work):
         return str(e)
 
 
-s.description, s.time.sleep = offer, lambda n: None
+real_description, s.description, s.time.sleep = s.description, offer, lambda n: None
 s.BB_FILE, s.fetch, s.Safari, s.check_url, real_check = root / "bb.json", website, FakeSafari, lambda url: None, s.check_url
 s.online = lambda: True
 s.prepare()
@@ -195,8 +197,21 @@ assert "Thank you" not in s.TABLE.read_text()
 out = subprocess.run([sys.executable, "-B", s.__file__, "status", "1", "closed"], capture_output=True, text=True)
 assert out.stdout == "Office manager: Closed\n", out
 
+# Dates, as the websites write them. An unclear or future date is no date.
+midnight = dt.datetime.now().replace(hour=0, minute=0, second=1).astimezone()
+for text, day in [("Aujourd'hui", TODAY), ("Publié hier", YESTERDAY), ("il y a 2 jours", BEFORE), ("il y a 2 minutes", TODAY), ("1 day ago", YESTERDAY),
+                  (BEFORE, BEFORE), (str(int(midnight.timestamp() * 1000)), TODAY), (midnight.isoformat(), TODAY),
+                  (midnight.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.123Z"), TODAY),
+                  ("3 décembre", ""), ("2999-01-01", ""), ("2026-99-99", ""), (None, ""), ("soon", "")]:
+    assert s.day_from(text) == day, (text, s.day_from(text), day)
+page = '<script type="application/ld+json">{"@type": "JobPosting", "description": "Work", "datePosted": "%s"}</script><p>Over 200 applicants</p>' % YESTERDAY
+text, day = real_description("https://x.example/", lambda u: page)
+assert day == YESTERDAY and text.startswith("Over 200 applicants"), (text, day)
+assert s.get_job(3)["applicants"] == "45" and s.get_job(1)["applicants"] == ""
+
 # Job websites and careers pages: open ones first, then the ones that need Safari.
 settings(boards_off=["Talent.com"], websites=[{"name": n, "url": f"https://{n}.example/careers"} for n in ("open", "shut")])
+posted.update({"https://open.example/Cook": TODAY, "https://shut.example/Cook": TODAY})
 trouble["hellowork"] = s.TryAgain("The website asks if you are a person.")
 day = run()
 assert [p["where"] for p in day["problems"]] == ["HelloWork"], day["problems"]
@@ -210,6 +225,7 @@ assert new == {"Meteojob": "https://www.meteojob.com/jobs/5", "open": "https://o
 assert day["run"]["search"] == {"words": ["office manager"], "town": "Paris", "area": "75D"}
 assert len(run("again")["jobs"]) == 10 and len({s.host(u) for u in visited}) == 6, "looks everywhere, adds nothing twice"
 assert not any("talent.com" in u for u in visited) and any("lieux=75D" in u for u in visited)
+assert any("facetSince=1&" in u for u in visited) and any("d=h" in u for u in visited), "the first search reads only today"
 run("open")
 assert {s.host(u) for u in visited} == {"open.example"} and "Meteojob" in fails(lambda: run("nowhere"))
 
@@ -289,4 +305,36 @@ threads = [threading.Thread(target=s.set_job, args=(j["id"], {"choice": "kept"})
 assert all(j["choice"] == "kept" for j in s.load_day(TODAY)["jobs"])
 with s.one_search():
     assert "running now" in fails(run)
+
+# Two days later, one day was skipped: the search covers the last day that worked, the skipped day and today.
+s.write_json(s.day_path(BEFORE), {**s.load_day(TODAY), "date": BEFORE})
+s.day_path(TODAY).unlink()
+settings(boards_off=[n for n in OFF if n != "Meteojob"], websites=[
+    {"name": n, "url": f"https://{n}.example/careers"} for n in ("open", "fresh")])
+with s.editing(BEFORE) as day:
+    day["run"]["done"], day["run"]["clicks"] = ["sites/Meteojob", "sites/open"], []
+added += ["Cook two", "Cook old", "Cook Stale"]
+posted.update({"https://open.example/Cook old": "2020-01-01", "https://fresh.example/Cook two": TODAY})
+out = cli("find")
+day = s.load_day(TODAY)
+assert s.Run().since("sites/open") == BEFORE and s.Run().since("sites/fresh") == TODAY and BEFORE in out, out
+assert any("facetSince=3&" in u for u in visited), visited
+shown = {(j["source"], j["title"].split(" http")[0]) for j in day["jobs"] if not j["removed"]}
+assert shown == {("open", "Cook two"), ("fresh", "Cook two")}, "no old job, and at a first visit only jobs with a date"
+assert "Old" not in str(day["jobs"]) and "| Posted |" in s.TABLE.read_text() and "Cook old" not in s.TABLE.read_text()
+assert not any(j["source"] == "open" for j in run("again")["jobs"][len(day["jobs"]):]), "nothing twice"
+
+# Indeed gives its dates in the code of the page. A link that is not in that list is false.
+ms = int(dt.datetime.now().timestamp() * 1000) - 1000
+codes = "".join(f'"jobkey":"{k}","x":1,"pubDate":{n} ' for k, n in (("a1", ms), ("b2", ms - 9 * 86400000)))
+source = f"<script>{codes}</script>" + "".join(f'<a href="/viewjob?jk={k}">{t}</a>' for k, t in (("a1", "Today"), ("b2", "Past"), ("c3", "False")))
+r = s.Run()
+r.profile = ""
+assert r.board(s.BOARDS[2], lambda u: source, TODAY) == 1 and s.load_day(TODAY)["jobs"][-1]["title"] == "Today"
+
+# What Claude still has to ask, and the file that opens the Claude app.
+assert "Jobs I want" in s.profile_missing() and "Email" in s.profile_missing()
+s.PROFILE_FILE.write_text((s.APP / "profile-template.md").read_text().replace("Email:", "Email: a@b.example"))
+assert "Email" not in s.profile_missing() and "Phone" in s.profile_missing()
+assert f"folder={s.urllib.parse.quote(str(root), safe='')}".encode() in s.START.read_bytes()
 print("All good")
