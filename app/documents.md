@@ -6,6 +6,7 @@
    `CV - First Last.html` and `Letter - First Last.html`, with the person's name. Recruiters see this name.
    Use only `h1`, `h2`, `h3`, `p`, `ul`, `li`, `strong` and `a`. Put the letter inside `<div class="letter">`. The program adds the look.
    Add a `<style>` only if the person wants another look. Scripts, web fonts and web images do not work.
+   Before you go on, check the text against "Sound like me" in the style file, and correct it.
 4. Run `python3 app/shortlist.py pdf N`. If a document has more pages than the style file allows, shorten it and run it again.
    Look at the PDF once: nothing cut, nothing missing.
 5. Give the person the links to the PDF files. In 3 lines or less, say what you put first and why.

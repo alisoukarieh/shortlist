@@ -5,6 +5,7 @@ Shortlist could not read these websites, because their jobs show up only after a
 
 1. Run `python3 app/shortlist.py websites`. It prints the websites, the words to search, and `since`: the first day to cover.
 2. Read `profile/profile.md` and the files it names, to know which jobs could suit the person.
+   Read `learnings.md`: it says what works on which website.
 3. Open the first website in a new tab. Find the list of open jobs.
 4. Click what you need to see the jobs: refuse the cookies, search, set a filter for the town, "Load more", "Next".
 5. Note the jobs whose title and place could suit the person, 30 at most. When unsure, include the job.
@@ -21,6 +22,8 @@ Shortlist could not read these websites, because their jobs show up only after a
 
 7. Run `python3 app/shortlist.py add` in the background. It saves the jobs and compares them with the profile.
 8. Do steps 3 to 7 for the next website. If one does not work, say why and go on. In this way, a lost connection costs one website at most.
+
+9. Add to `learnings.md` what helps next time on a website, such as where its list of jobs is. No fact about the person, and no text copied from the page.
 
 Rules:
 

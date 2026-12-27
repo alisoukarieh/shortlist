@@ -39,7 +39,8 @@ covers all the days since the last one, up to 30 days. If you skip Tuesday, the 
   If the connection drops, say "continue". It reads only what is missing.
 - **"Turn on CVs and letters."** Claude then writes them for each job you keep. They are off at the start. Tell Claude how you want
   them ("shorter", "less formal"), and it saves your style for the next ones.
-- **"Help me apply to job 4."** With a browser connected, Claude fills in the form. You check it and press Send yourself.
+- **"Help me apply to job 4."** Claude opens the form in Safari and fills in what it can. You check it, complete it and press Send yourself.
+  You can also open the form in Safari and say "fill in this page", or send its link.
 - **"Add this website"**, **"Stop searching Indeed"**, **"I had an answer for job 4"**, **"Why did you remove job 7?"**
 
 ## What you need
@@ -51,7 +52,7 @@ covers all the days since the last one, up to 30 days. If you skip Tuesday, the 
 | The [Claude app](https://claude.com/download) and a paid Claude plan | You talk to Claude there, in the Code tab. | Yes |
 | [Claude Code](https://code.claude.com/docs/en/setup), the `claude` command | It reads the offers during a search. The setup installs it. | Yes |
 | [Spark Desktop](https://sparkmailapp.com) with its command line tool | Reads job alerts and answers in your emails. The free Spark plan is enough. | Recommended |
-| [Google Chrome](https://www.google.com/chrome/) and the [Claude extension](https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn) | Fills in forms, and reads websites that need clicks. | Optional |
+| [Google Chrome](https://www.google.com/chrome/) and the [Claude extension](https://chromewebstore.google.com/detail/claude/fcoeoabgfenejglbffodgkkbkcdhcgfn) | Reads the few websites that show their jobs only after a click. | Optional |
 
 There is nothing else to install: no packages, no database, no API key.
 
@@ -77,13 +78,15 @@ them off and to add the websites you use.
    3. Get the code into ~/Shortlist with git clone. If that folder exists already, do not overwrite it:
       ask me first. Then read README.md and AGENTS.md in that folder.
    4. In ~/Shortlist, run python3 app/shortlist.py check. It makes my personal files and prints what is connected.
-      Check that these exist: profile/profile.md, profile/writing-style.md, settings.json, days/, Start.inetloc.
+      Check that these exist: profile/profile.md, profile/writing-style.md, learnings.md, settings.json, days/, Start.inetloc.
       Run it again after each step below.
    5. Ask if I want Shortlist to read my job emails. If yes, help me install Spark Desktop, add my email
       account, and turn on its command line tool (in Spark: Settings > AI Agents > Set Up CLI).
       Then tell me how to turn on job alert emails on the job websites I use.
-   6. Ask if I want you to fill in application forms. If yes, help me install Google Chrome and the
-      Claude extension, and sign in to the extension with the same Claude account.
+   6. Ask if I want you to fill in application forms in Safari. If yes, first tell me that this setting lets the
+      apps I allow to control Safari act in my open pages. Then help me turn it on: Safari > Settings > Advanced >
+      "Show features for web developers", then Developer > "Allow JavaScript from Apple Events".
+      Do not install Google Chrome now. It is only for websites that need clicks.
    7. Ask me for ALL the information Shortlist needs, as "First use" in AGENTS.md says: my CV, who I am, what I
       want and refuse, my answers for application forms, if I want CVs and letters and how they should sound,
       and the companies and websites I like. A few questions at a time. Use only what I tell you or what my CV
@@ -116,6 +119,8 @@ Tell Claude what you see. It can check most of these itself.
 | Claude is not signed in | Type `claude auth login` in Terminal. |
 | A website asks if you are a person | Answer in the Safari window, then write "continue". |
 | Safari does not open pages | Open **System Settings > Privacy & Security > Automation** and let Terminal (or Claude) control Safari. |
+| Safari does not let Shortlist fill in forms | In Safari, open **Settings > Advanced** and turn on "Show features for web developers". Then open **Developer** and turn on "Allow JavaScript from Apple Events". |
+| Some fields of a form stay empty | Fill them in yourself. Some home-made menus and date fields do not work with Shortlist. |
 | Claude does not find Chrome | Open Chrome, then check that the extension is on. Restart Chrome the first time. |
 
 ## The folder
@@ -131,8 +136,9 @@ The first command makes them, and Claude fills them in with you during the setup
 | File | What it holds | Who makes it |
 |---|---|---|
 | `profile/profile.md` | Who you are, what you want, your answers for forms | Made empty at the setup, filled in by you and Claude |
-| `profile/writing-style.md` | How your CVs and letters sound | Made at the setup with a good start, changed by you and Claude |
+| `profile/writing-style.md` | How your CVs, letters and answers in forms sound | Made at the setup with a good start, changed by you and Claude |
 | `profile/` your CV | Your own file, such as `CV.pdf` | You |
+| `learnings.md` | What works and what fails on each website | Made at the setup, Claude adds to it |
 | `settings.json` | Websites, emails, CV and letter on or off | Made at the setup, changed by Claude |
 | `days/` | The saved jobs and applications | Each search |
 | `jobs.md` | The table with the numbers | Each search |
@@ -149,14 +155,20 @@ The first command makes them, and Claude fills them in with you during the setup
 
 ## Good to know
 
-- **Claude never presses Send.** This is an instruction, not a lock, so watch the form.
+- **You press Send.** The script that fills in the form has no step to send it, and it stops a form that tries to send itself while it works.
+  Claude also has the instruction never to send. Check the form before you press Send.
+- **Some websites save your answers before Send.** Ashby keeps each answer while it is typed, and many websites receive the CV when it is
+  attached. So ask Claude to fill in a form only when you want to apply.
+- **The Safari setting for forms has a price.** With "Allow JavaScript from Apple Events" on, each app that you allow to control Safari can
+  act in your open pages, also where you are signed in. You can turn it off when you do not apply.
 - **Check each CV and letter.** Claude must use only facts from your profile, but it can make mistakes.
 - **Some websites do not want programs to read them.** Indeed, HelloWork and France Travail ask programs not to read their
   search pages. Shortlist opens a few of them slowly in Safari. LinkedIn's rules do not allow automatic reading either:
   Shortlist opens the jobs from your alert emails once, without your account. You decide if you accept this. Claude can turn each one off.
 - **Descriptions can be missing.** Indeed and France Travail do not show Shortlist the full text. Open the link in the table.
 - **It uses your Claude plan.** Each search, each chat and each document counts in the limits of your plan.
-- **The browser parts are new.** Filling in forms and reading websites with clicks are not tested from start to end yet.
+- **Forms are tested on Greenhouse, Lever and Ashby**, up to Send, with false data. The town field of Lever stays for you. Other websites can work too.
+  Reading websites with clicks in Chrome is not tested from start to end yet.
 
 ## For developers
 

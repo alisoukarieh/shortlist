@@ -337,4 +337,70 @@ assert "Jobs I want" in s.profile_missing() and "Email" in s.profile_missing()
 s.PROFILE_FILE.write_text((s.APP / "profile-template.md").read_text().replace("Email:", "Email: a@b.example"))
 assert "Email" not in s.profile_missing() and "Phone" in s.profile_missing()
 assert f"folder={s.urllib.parse.quote(str(root), safe='')}".encode() in s.START.read_bytes()
+
+# The form script, in the Mac's own web engine: it fills in what it can, says what it cannot, and never sends.
+page = root / "form.html"
+page.write_text("""<meta charset="utf-8"><form>
+<div><label for="a">First name *</label><input id="a"></div>
+<div style="position:absolute;left:-9999px"><label for="trap">Website</label><input id="trap"></div>
+<div><label for="b">City</label><select id="b"><option value="">Choose</option><option value="1">Paris</option><option value="2">Lyon</option></select></div>
+<div><p>Can you work here?</p><label><input type="radio" name="w" value="1">Yes</label><label><input type="radio" name="w" value="0">No</label></div>
+<div><p>Languages</p><label><input type="checkbox" name="l">French</label><label><input type="checkbox" name="l">English</label></div>
+<div><label for="c">Level</label><span><span><input id="c" role="combobox" aria-controls="list"></span></span><ul id="list" role="listbox" hidden><li role="option">None</li><li role="option">Good</li></ul></div>
+<div><label for="d">Why?</label><textarea id="d" maxlength="5"></textarea></div>
+<div><label for="e">CV</label><input id="e" name="cv" type="file"></div>
+<div><label for="g">Password</label><input id="g" type="password"></div>
+<button>Send</button><button type="button" id="send">Send now</button></form>
+<script>
+window.setTimeout = done => { const c = new MessageChannel(); c.port1.onmessage = done; c.port2.postMessage(0) }  // A page without a window gets no timers.
+""" + (s.APP / "form.js").read_text() + """
+let sent = 0
+document.forms[0].addEventListener("submit", e => { e.preventDefault(); sent++ })
+send.onclick = () => sent++
+c.onkeyup = e => list.hidden = e.key === "Escape"
+list.onclick = e => { c.value = e.target.innerText }
+const result = async task => { shortlistForm(task); while (!shortlistResult) await new Promise(r => setTimeout(r, 20)); return JSON.parse(shortlistResult) }
+;(async () => {
+  const read = await result(null)
+  const filled = await result({1: "Zo\u00e9", 2: "lyon", 3: "Yes", 4: ["English"], 5: "good", 6: "Too long", 7: {name: "CV.pdf", type: "application/pdf", data: "JVBERg=="}, 9: "x"})
+  window.out = JSON.stringify({read, filled, sent, size: e.files[0].size, trap: trap.value, checked: [...document.querySelectorAll(":checked")].map(x => x.parentElement.innerText)})
+})().catch(e => window.out = "Error " + e)
+</script>""", encoding="utf-8")
+done = json.loads(subprocess.run(["osascript", "-l", "JavaScript", "-e", """ObjC.import("WebKit")
+function run([path]) {
+  const view = $.WKWebView.alloc.initWithFrame($.NSMakeRect(0, 0, 900, 900)), url = $.NSURL.fileURLWithPath(path)
+  view.loadFileURLAllowingReadAccessToURL(url, url)
+  let out = ""
+  for (let i = 0; i < 300 && !out; i++) {
+    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(.1))
+    view.evaluateJavaScriptCompletionHandler("window.out || ''", (value, error) => { out = value.js || "" })
+  }
+  return out
+}""", str(page)], capture_output=True, text=True).stdout)
+assert [(f["type"], f.get("options")) for f in done["read"]["fields"]] == [
+    ("text", None), ("list", ["Paris", "Lyon"]), ("choose one", ["Yes", "No"]), ("choose any", ["French", "English"]),
+    ("search list", ["None", "Good"]), ("long text", None), ("file", None)], done["read"]
+assert [f["question"] for f in done["read"]["fields"]][:4] == ["First name *", "City", "Can you work here?", "Languages"], done["read"]
+now = {f["n"]: (f["value"], "problem" in f) for f in done["filled"]["fields"]}
+assert now == {1: ("Zoé", False), 2: ("Lyon", False), 3: ("Yes", False), 4: ("English", False), 5: ("Good", False),
+               6: ("", True), 7: ("CV.pdf", False)}, now
+assert done["filled"]["wrong"] == ["9"] and done["size"] == 4 and not done["trap"] and done["sent"] == 0, done
+
+# An offer that links to its form: the form opens in the same window. Only documents can be attached.
+forms = {"https://offer.example": {"fields": [], "links": ["https://form.example"]},
+         "https://form.example": {"fields": [{"n": 1, "type": "text"}, {"n": 2, "type": "file"}], "links": []}}
+opened, tasks, s.check_url = [], [], lambda url: None
+s.Safari.script, s.Safari.read = staticmethod(lambda *a: "7"), lambda self, url: opened.append(url)
+s.form_task = lambda window, answers=None: tasks.append(answers) or forms[opened[-1]]
+assert "form.example" not in cli("form", "https://offer.example") and opened == list(forms)
+assert json.loads(s.FORM.read_text()) == {"window": "7", "files": [2]}
+cli("form", "here")
+assert opened == list(forms) and "Lever" in (root / "learnings.md").read_text(), "the page that is open, and no other"
+s.write_json(s.ANSWERS, {"1": "Ali", "2": "settings.json"})
+assert "Field 2" in fails(lambda: cli("fill")) and tasks[-1] is None
+(s.DOCUMENTS / "1-x").mkdir(parents=True, exist_ok=True)
+(s.DOCUMENTS / "1-x/CV.pdf").write_bytes(b"%PDF")
+s.write_json(s.ANSWERS, {"1": "Ali", "2": "documents/1-x/CV.pdf"})
+cli("fill")
+assert tasks[-1]["1"] == "Ali" and tasks[-1]["2"]["data"] == "JVBERg==" and not s.ANSWERS.exists()
 print("All good")
