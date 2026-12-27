@@ -1,5 +1,7 @@
 # Help one person apply to one job
 
+These steps are for a request to apply to a job. For work on the code, read `README.md` instead.
+
 The person is not technical. Use short, plain sentences. Never show code or file paths unless they ask.
 
 1. Run `python3 app/shortlist.py job ID` with the job number from the request. It prints the offer.
