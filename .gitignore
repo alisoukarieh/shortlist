@@ -1,0 +1,9 @@
+# Personal data stays on this Mac.
+profile/
+days/
+settings.json
+.run/
+.claude/
+.tmp-*
+__pycache__/
+.DS_Store

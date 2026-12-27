@@ -1,0 +1,147 @@
+"""One check of the whole daily run, with fake `claude` and `spark` programs. No internet, no real data.
+
+python3 app/test.py          run the check
+python3 app/test.py --keep   run it, then leave the page open with the fake jobs
+"""
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+root = Path(tempfile.mkdtemp())
+os.environ.update(SHORTLIST_ROOT=str(root), SHORTLIST_PORT="8399", FAKE=str(root))
+sys.path.insert(0, str(Path(__file__).parent))
+sys.dont_write_bytecode = True
+import shortlist as s
+
+TODAY = dt.date.today().isoformat()
+MAIL = {"account": "me", "date": s.now(), "flags": [], "id": 1, "subject": "3 new jobs",
+        "from": [{"email": "jobalerts-noreply@linkedin.com", "name": "LinkedIn"}]}
+BODY = "\n".join(f"[{t}](https://www.linkedin.com/comm/jobs/view/{n}/?trk=x&otpToken=SECRET)" for n, t in
+                 [(11, "Office manager"), (22, "Night guard"), (33, "HR assistant"), (11, "Office manager")])
+REPLIES = [{"date": "2999-01-01T00:00:00Z", "id": n, "subject": sub, "body": "Company 11 says hello", "to": [],
+            "from": [{"email": "hr@c11.example", "name": "HR"}]} for n, sub in [(8, "Interview"), (9, "Thank you")]]
+
+FAKES = {"spark": '''#!/usr/bin/python3
+import json, os, sys
+d = json.load(open(os.environ["FAKE"] + "/spark.json"))
+a = sys.argv[1:]
+if a[0] == "thread": print(json.dumps({"link": "https://spark.example/m", "messages": [{"id": 1, "body": d["body"]}]}))
+elif a[0] == "accounts": print('{"accounts": []}')
+elif a[1] == "--filter": print(json.dumps({"emails": [d["mail"]] if "jobalerts" in a[2] else []}))
+else: print(json.dumps({"matches": d["replies"] if a[1] == "Company 11" else []}))
+''', "claude": '''#!/usr/bin/python3
+import json, os, sys
+if sys.argv[1:3] == ["auth", "status"]: print('{"loggedIn": true}'); sys.exit()
+text = sys.stdin.read()
+with open(os.environ["FAKE"] + "/sent.txt", "a") as f: f.write(text)
+if os.path.exists(os.environ["FAKE"] + "/broken"): print('{"is_error": true, "result": "Out of credit"}'); sys.exit(1)
+data = json.loads(text.split("DATA:\\n", 1)[1])
+if "applications" in data:
+    job = data["applications"][0]["id"]
+    out = {"emails": [{"email": e["email"], "job": job, "kind": "interview" if "Interview" in e["subject"] else "received",
+                       "sure": "Interview" in e["subject"]} for e in data["emails"]]}
+elif "jobs" in data:
+    out = {"jobs": [{"id": j["id"], "fit": "Night" not in j["title"], "reason": "You do not want night work.", "contract": "Permanent",
+        "pay": "€38,000 to €42,000", "hours": "35 a week", "home": "", "why": ["You did this job for 3 years.", "You speak French and English."],
+        "check": ["They want someone from 12 January."], "about": "You run the daily life of a 40-person office."} for j in data["jobs"]]}
+else:
+    rows = [("Office manager", "L1", 11), ("Night guard", "L2", 22), ("HR assistant", "L3", 33), ("Office manager", "L4", 11), ("Lost link", "L99", 44)]
+    out = {"jobs": [{"email": 0, "title": t, "company": f"Company {n}", "place": "Paris", "link": l, "facts": ""} for t, l, n in rows]}
+print(json.dumps({"is_error": False, "result": "", "structured_output": out}))
+'''}
+(root / "bin").mkdir()
+for name, code in FAKES.items():
+    (root / "bin" / name).write_text(code)
+    (root / "bin" / name).chmod(0o755)
+os.environ["PATH"] = f"{root / 'bin'}:{os.environ['PATH']}"
+
+
+def world(replies=()):
+    (root / "spark.json").write_text(json.dumps({"mail": MAIL, "body": BODY, "replies": list(replies)}))
+
+
+def no_internet(url):
+    if url.endswith("/33/"):
+        raise s.Problem("The website blocked the visit.")
+    return "Run the office. " * 40
+
+
+def run():
+    s.start_run()
+    while s.load_day(TODAY)["run"]["state"] == "running" or s.RUNNING.locked():
+        time.sleep(.05)
+    return s.load_day(TODAY)
+
+
+def fails(work):
+    try:
+        work()
+    except s.Problem:
+        return True
+
+
+s.description, s.time.sleep = no_internet, (lambda real: lambda n: real(min(n, .05)))(time.sleep)
+s.prepare()
+world()
+assert fails(s.start_run), "an empty profile must stop the search"
+s.PROFILE_FILE.write_text("I am an office manager. No night work. See notes.txt")
+(s.PROFILE / "notes.txt").write_text("I speak French.")
+(s.PROFILE / "secret.txt").write_text("NOT NAMED")
+
+# Claude fails: nothing is lost, and the same emails are read again later.
+(root / "broken").touch()
+day = run()
+assert not day["jobs"] and not day["alert_mails"] and "Out of credit" in str(day["problems"])
+(root / "broken").unlink()
+
+day = run()
+jobs = {j["title"]: j for j in day["jobs"]}
+assert day["problems"] == [], day["problems"]
+assert list(jobs) == ["Office manager", "Night guard", "HR assistant", "Lost link"], "each job once"
+assert jobs["Office manager"]["link"] == "https://www.linkedin.com/jobs/view/11/"
+assert jobs["Lost link"]["link"] == "", "Claude cannot invent a link"
+assert jobs["Night guard"]["removed"] and not jobs["HR assistant"]["removed"]
+assert jobs["HR assistant"]["description"] is None and jobs["HR assistant"]["home"] == "Not stated"
+sent = (root / "sent.txt").read_text()
+assert "SECRET" not in sent and "NOT NAMED" not in sent and "I speak French." in sent
+assert "SECRET" not in s.day_path(TODAY).read_text()
+assert len(run()["jobs"]) == 4, "a second search adds nothing twice"
+
+# Replies move an application forward only. Unsure ones wait for the person.
+office = jobs["Office manager"]["id"]
+s.set_job(office, {"choice": "kept"})
+world(REPLIES)
+day = run()
+assert s.find(day, office)["status"] == "Interview" and len(day["check_mails"]) == 1
+assert not s.Run.move(office, "Sent", {"date": "2999-01-02"}), "an email never moves a job back"
+out = subprocess.run([sys.executable, "-B", s.__file__, "status", office, "Closed"], capture_output=True, text=True)
+assert out.stdout == "Office manager: Closed\n", out
+
+# Bad input and damaged files.
+assert fails(lambda: s.set_job(office, {"title": "x"})) and fails(lambda: s.set_job("../../x-1", {"choice": "kept"}))
+for url in ("file:///etc/passwd", "http://127.0.0.1/", "http://192.168.1.1/", "http://[::1]/", "http://169.254.169.254/"):
+    assert fails(lambda: s.check_url(url)), url
+bad = s.DAYS / "2020-01-01.json"
+bad.write_text("{half")
+assert fails(lambda: s.set_job("2020-01-01-1", {"choice": "kept"})) and bad.read_text() == "{half"
+assert s.state(TODAY)["days"][-1]["note"] == "File damaged"
+
+# Many changes at once: none is lost.
+threads = [threading.Thread(target=s.set_job, args=(j["id"], {"opened": True})) for j in day["jobs"] for _ in range(5)]
+[t.start() for t in threads], [t.join() for t in threads]
+assert all(j["opened"] for j in s.load_day(TODAY)["jobs"])
+print("All good")
+
+if "--keep" in sys.argv:
+    bad.unlink()
+    with s.editing(TODAY) as day:
+        for job in day["jobs"]:
+            job["opened"] = False
+    print("http://127.0.0.1:8399", root)
+    s.main([])
