@@ -21,7 +21,7 @@ finished work, so use them instead of your memory. Never edit `days/` or `jobs.m
 | Not job 5 | `drop 5` |
 | A removed job back | `keep N`. The removed jobs and the reasons are at the end of `jobs.md`. |
 | To know more about a job | `job N` |
-| To apply | Follow `app/apply.md`. |
+| To apply, or sends the link of a form | Follow `app/apply.md`. |
 | A CV or a letter for a job | Follow `app/documents.md`. |
 | To say that an application moved | `status N Sent`, `status N Interview` or `status N Closed` |
 | To add a job they found | Write it in `.run/chrome-jobs.json` as `app/read-websites.md` shows, with `"read": []` and `"website": "Added by you"`. Then `add`, in the background. |

@@ -5,7 +5,8 @@
       "Edit(./settings.json)",
       "Edit(./profile/**)",
       "Edit(./documents/**)",
-      "Edit(./.run/chrome-jobs.json)"
+      "Edit(./.run/chrome-jobs.json)",
+      "Edit(./.run/answers.json)"
     ],
     "deny": [
       "Edit(./days/**)",
