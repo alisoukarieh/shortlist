@@ -15,7 +15,8 @@ checked N...      these emails from "Emails to check" are handled
 job N             print one offer, and the folder for its documents
 pdf N             turn the HTML documents of one job into PDF files
 form N            open the application form of a job in Safari and print its fields ("form LINK": the form at this link)
-form              read again the page that is open in that Safari window
+form here         the form that the person has open in Safari, in the front window
+form              read again the page that is open in the window of the last form
 fill              write the answers of .run/answers.json in this form. It never sends the form
 websites          print the websites that need clicks
 add               save the jobs in .run/chrome-jobs.json, then check them
@@ -1530,7 +1531,10 @@ def form_task(window, answers=None):
 
 
 def read_form(where=""):
-    if where:
+    if where == "here":
+        window = Safari.script('tell application "Safari" to return id of window 1')
+        form = form_task(window)
+    elif where:
         url = get_job(int(where))["link"] if where.isdigit() else where
         check_url(url)
         safari, visited = Safari(), []
@@ -1581,7 +1585,8 @@ def fill_form():
 def prepare():
     for folder in (DAYS, PROFILE, FORM.parent):
         folder.mkdir(parents=True, exist_ok=True)
-    for source, copy in (("profile-template.md", PROFILE_FILE), ("style-template.md", STYLE)):
+    for source, copy in (("profile-template.md", PROFILE_FILE), ("style-template.md", STYLE),
+                         ("learnings-template.md", ROOT / "learnings.md")):
         if not copy.exists():
             shutil.copy(APP / source, copy)
     if not SETTINGS.exists():

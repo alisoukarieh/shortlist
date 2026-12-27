@@ -394,6 +394,8 @@ s.Safari.script, s.Safari.read = staticmethod(lambda *a: "7"), lambda self, url:
 s.form_task = lambda window, answers=None: tasks.append(answers) or forms[opened[-1]]
 assert "form.example" not in cli("form", "https://offer.example") and opened == list(forms)
 assert json.loads(s.FORM.read_text()) == {"window": "7", "files": [2]}
+cli("form", "here")
+assert opened == list(forms) and "Lever" in (root / "learnings.md").read_text(), "the page that is open, and no other"
 s.write_json(s.ANSWERS, {"1": "Ali", "2": "settings.json"})
 assert "Field 2" in fails(lambda: cli("fill")) and tasks[-1] is None
 (s.DOCUMENTS / "1-x").mkdir(parents=True, exist_ok=True)

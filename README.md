@@ -40,7 +40,7 @@ covers all the days since the last one, up to 30 days. If you skip Tuesday, the 
 - **"Turn on CVs and letters."** Claude then writes them for each job you keep. They are off at the start. Tell Claude how you want
   them ("shorter", "less formal"), and it saves your style for the next ones.
 - **"Help me apply to job 4."** Claude opens the form in Safari and fills in what it can. You check it, complete it and press Send yourself.
-  If Claude does not find the form, send it the link of the form page.
+  You can also open the form in Safari and say "fill in this page", or send its link.
 - **"Add this website"**, **"Stop searching Indeed"**, **"I had an answer for job 4"**, **"Why did you remove job 7?"**
 
 ## What you need
@@ -78,7 +78,7 @@ them off and to add the websites you use.
    3. Get the code into ~/Shortlist with git clone. If that folder exists already, do not overwrite it:
       ask me first. Then read README.md and AGENTS.md in that folder.
    4. In ~/Shortlist, run python3 app/shortlist.py check. It makes my personal files and prints what is connected.
-      Check that these exist: profile/profile.md, profile/writing-style.md, settings.json, days/, Start.inetloc.
+      Check that these exist: profile/profile.md, profile/writing-style.md, learnings.md, settings.json, days/, Start.inetloc.
       Run it again after each step below.
    5. Ask if I want Shortlist to read my job emails. If yes, help me install Spark Desktop, add my email
       account, and turn on its command line tool (in Spark: Settings > AI Agents > Set Up CLI).
@@ -136,8 +136,9 @@ The first command makes them, and Claude fills them in with you during the setup
 | File | What it holds | Who makes it |
 |---|---|---|
 | `profile/profile.md` | Who you are, what you want, your answers for forms | Made empty at the setup, filled in by you and Claude |
-| `profile/writing-style.md` | How your CVs and letters sound | Made at the setup with a good start, changed by you and Claude |
+| `profile/writing-style.md` | How your CVs, letters and answers in forms sound | Made at the setup with a good start, changed by you and Claude |
 | `profile/` your CV | Your own file, such as `CV.pdf` | You |
+| `learnings.md` | What works and what fails on each website | Made at the setup, Claude adds to it |
 | `settings.json` | Websites, emails, CV and letter on or off | Made at the setup, changed by Claude |
 | `days/` | The saved jobs and applications | Each search |
 | `jobs.md` | The table with the numbers | Each search |

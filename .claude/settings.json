@@ -3,6 +3,7 @@
     "allow": [
       "Bash(python3 app/shortlist.py *)",
       "Edit(./settings.json)",
+      "Edit(./learnings.md)",
       "Edit(./profile/**)",
       "Edit(./documents/**)",
       "Edit(./.run/chrome-jobs.json)",

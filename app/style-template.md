@@ -1,6 +1,6 @@
-# How to write my CVs and letters
+# How to write my CVs, letters and answers
 
-Claude follows this file for each CV and each letter, and changes it when I ask for another style.
+Claude follows this file for each CV, each letter and each free text answer in a form, and changes it when I ask for another style.
 
 ## For both
 
@@ -10,7 +10,19 @@ Claude follows this file for each CV and each letter, and changes it when I ask 
 - Plain and concrete. No "passionate", "dynamic", "proven track record" or other empty words.
 - In a language with gendered words, such as French, never guess from my name if I am a man or a woman. Use words that fit
   everyone ("titulaire d'un master"), unless my profile says it.
-- One page.
+- CV and letter: one page each.
+
+## Sound like me
+
+- Write as I talk to a colleague: simple words, short and long sentences mixed. Look at how I write to Claude, and correct my mistakes.
+- Give one real detail from my work instead of a general claim: a tool, a number, a problem, what I did about it.
+- If a question asks for a story or an opinion that my profile does not have, ask me one or two short questions. Use my own words.
+- Answer the question in the first sentence. Do not repeat the question, and stop when it is answered. No closing summary.
+- No long dashes, no lists of three for the rhythm, no "not only X but also Y", no "I am excited", "I thrive", "leverage", "aligns with",
+  "in today's world". In other languages, avoid the same kind of phrases.
+- No headings, bold text or bullet points in an answer, unless the form asks for them.
+- Do not start each paragraph in the same way, and do not use the same sentences in two applications.
+- Read it once more at the end. Change each sentence that anyone could have written about any job.
 
 ## CV
 
