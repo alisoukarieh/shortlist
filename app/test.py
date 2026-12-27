@@ -36,7 +36,7 @@ elif a[0] == "accounts": print('{"accounts": []}')
 elif a[1] == "--filter": print(json.dumps({"emails": [d["mail"]] if "jobalerts" in a[2] else []}))
 else: print(json.dumps({"matches": d["replies"] if a[1] == "Company 11" else []}))
 ''', "claude": '''#!/usr/bin/python3
-import json, os, sys
+import json, os, re, sys
 if sys.argv[1:3] == ["auth", "status"]: print('{"loggedIn": true}'); sys.exit()
 text = sys.stdin.read()
 with open(os.environ["FAKE"] + "/sent.txt", "a") as f: f.write(text)
@@ -46,6 +46,11 @@ if "applications" in data:
     job = data["applications"][0]["id"]
     out = {"emails": [{"email": e["email"], "job": job, "kind": "interview" if "Interview" in e["subject"] else "received",
                        "sure": "Interview" in e["subject"]} for e in data["emails"]]}
+elif list(data) == ["profile"]: out = {"words": ["office manager", " "], "town": "Paris", "area": "75"}
+elif "results" in data:
+    codes = re.findall(r"(\\w+) \\[(L\\d+)\\]", data["results"][0]["page"])
+    out = {"jobs": [{"title": t, "company": "", "place": "Paris", "facts": "", "link": c} for t, c in codes + [("Fake", "L99")]]}
+elif "links" in data: out = {"offers": 1, "jobs": [{"n": l["n"], "title": l["text"], "company": "", "place": ""} for l in data["links"] if "Cook" in l["text"]]}
 elif "jobs" in data:
     out = {"jobs": [{"id": j["id"], "fit": "Night" not in j["title"], "reason": "You do not want night work.", "contract": "Permanent",
         "pay": "€38,000 to €42,000", "hours": "35 a week", "home": "", "why": ["You did this job for 3 years.", "You speak French and English."],
@@ -66,10 +71,35 @@ def world(replies=()):
     (root / "spark.json").write_text(json.dumps({"mail": MAIL, "body": BODY, "replies": list(replies)}))
 
 
-def no_internet(url):
+def no_internet(url, read=None):
     if url.endswith("/33/"):
         raise s.Problem("The website blocked the visit.")
     return "Run the office. " * 40
+
+
+def website(url):
+    """Every search page lists one job. The careers page has its jobs on a second page."""
+    visited.append(url)
+    if "shut.example" in url and not in_safari:
+        raise s.Blocked("The website blocked the visit.")
+    if "example" in url:
+        return '<a href="/list">See all jobs</a>' if url.endswith("/careers") else "".join(
+            f'<a href="/{n}">{n} {url}</a>' for n in ("Cook", "About us", "Contact"))
+    link = {"meteojob": "/jobs/5", "talent": "/view?id=6", "indeed": "/rc/clk?jk=7&x=1", "hellowork": "/fr-fr/emplois/8.html",
+            "francetravail": "/offres/recherche/detail/9"}[s.host(url).split(".")[-2]]
+    return f'<nav><a href="{link}">menu</a></nav><a href="/other">Other</a><a href="{link}">Job{len(link)}</a>'
+
+
+visited, in_safari = [], []
+
+
+class FakeSafari(s.Safari):
+    def read(self, url):
+        in_safari.append(url)
+        try:
+            return website(url)
+        finally:
+            in_safari.pop()
 
 
 def run():
@@ -87,8 +117,9 @@ def fails(work):
 
 
 s.description, s.time.sleep = no_internet, (lambda real: lambda n: real(min(n, .05)))(time.sleep)
-s.BB_FILE = root / "bb.json"
+s.BB_FILE, s.fetch, s.Safari, s.check_url, real_check = root / "bb.json", website, FakeSafari, lambda url: None, s.check_url
 s.prepare()
+s.write_json(s.SETTINGS, {**s.DEFAULT_SETTINGS, "boards_off": [b["name"] for b in s.BOARDS]})
 world()
 assert fails(s.start_run), "an empty profile must stop the search"
 s.PROFILE_FILE.write_text("I am an office manager. No night work. See notes.txt")
@@ -123,6 +154,24 @@ assert s.find(day, office)["status"] == "Interview" and len(day["check_mails"]) 
 assert not s.Run.move(office, "Sent", {"date": "2999-01-02"}), "an email never moves a job back"
 out = subprocess.run([sys.executable, "-B", s.__file__, "status", office, "Closed"], capture_output=True, text=True)
 assert out.stdout == "Office manager: Closed\n", out
+
+# Job websites and careers pages: open ones first, then the ones that need Safari.
+for b in s.BOARDS:
+    s.change_settings({"board": b["name"], "on": True})
+s.change_settings({"board": "Talent.com", "on": False})
+s.write_json(s.SETTINGS, {**s.load_settings(), "websites": [
+    {"name": n, "url": f"https://{n}.example/careers"} for n in ("open", "shut")]})
+day = run()
+assert day["problems"] == [], day["problems"]
+new = {j["source"]: j["link"] for j in day["jobs"][4:]}
+assert new == {"Meteojob": "https://www.meteojob.com/jobs/5", "open": "https://open.example/Cook",
+               "Indeed": "https://fr.indeed.com/viewjob?jk=7", "HelloWork": "https://www.hellowork.com/fr-fr/emplois/8.html",
+               "France Travail": "https://candidat.francetravail.fr/offres/recherche/detail/9", "shut": "https://shut.example/Cook"}, new
+assert day["run"]["search"] == {"words": ["office manager"], "town": "Paris", "area": "75D"}
+assert not any("talent.com" in u for u in visited) and any("lieux=75D" in u for u in visited)
+assert [day["run"]["steps"][x]["text"] for x in ("sites", "browser")] == ["2 new jobs", "4 new jobs"]
+assert len(run()["jobs"]) == 10, "a second search adds nothing twice"
+s.check_url = real_check
 
 # bb's key reaches the search, never the applying session.
 os.environ.update(ANTHROPIC_BASE_URL="http://127.0.0.1:9/x", BB_ACCOUNT_POOL_PARENT_TOKEN="KEY")

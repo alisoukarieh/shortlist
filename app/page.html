@@ -10,7 +10,7 @@
 :root {
   --ground: #F3F6F4; --surface: #FFFFFF; --ink: #13201A; --muted: #55635B; --line: #D9E1DC;
   --accent: #0A6843; --accent-soft: #E1EFE7; --warn: #8A4B00;
-  --small: 15px; --body: 17px; --job: 19px; --title: 34px; --radius: 10px;
+  --small: 14px; --body: 15px; --job: 16px; --title: 26px; --radius: 10px;
 }
 * { box-sizing: border-box; margin: 0 }
 body { font: 400 var(--body)/1.5 "Work Sans", system-ui, sans-serif; color: var(--ink); background: var(--ground); display: flex; min-height: 100vh }
@@ -24,59 +24,60 @@ small, .small { font-size: var(--small) }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
 h1:focus-visible { outline: none }
 
-nav { width: 256px; flex-shrink: 0; padding: 32px 20px; display: flex; flex-direction: column; gap: 4px }
-nav b { font-size: var(--job); padding: 0 14px 20px }
-nav a { display: block; padding: 10px 14px; border-radius: var(--radius); color: var(--ink); font-weight: 500; text-decoration: none }
+nav { width: 212px; flex-shrink: 0; padding: 24px 14px; display: flex; flex-direction: column; gap: 4px }
+nav b { font-size: var(--job); padding: 0 12px 14px }
+nav a { display: block; padding: 8px 12px; border-radius: var(--radius); color: var(--ink); font-weight: 500; text-decoration: none }
 nav a small { display: block; color: var(--muted); font-weight: 400 }
 nav a:hover { background: var(--surface) }
 nav a[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 700 }
-nav hr { border: 0; border-top: 1px solid var(--line); margin: 16px 14px }
+nav hr { border: 0; border-top: 1px solid var(--line); margin: 12px }
 
-main { flex: 1; min-width: 0; background: var(--surface); padding: 40px 56px; overflow-x: hidden }
-.lead { margin: 8px 0 28px; color: var(--muted); max-width: 62ch }
+main { flex: 1; min-width: 0; background: var(--surface); padding: 28px 40px; overflow-x: hidden }
+.lead { margin: 6px 0 20px; color: var(--muted); max-width: 62ch }
 #msg:empty { display: none }
 #msg { color: var(--warn); background: #FFF6E9; border-radius: var(--radius); padding: 14px 18px; margin-bottom: 24px; font-weight: 600 }
 
-button, .button { font: 600 var(--small)/1.2 "Work Sans", system-ui, sans-serif; min-height: 44px; padding: 10px 18px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none }
+button, .button { font: 600 var(--small)/1.2 "Work Sans", system-ui, sans-serif; min-height: 38px; padding: 8px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none }
 button:hover { border-color: var(--muted) }
 button.soft { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent) }
 button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface) }
 button.soft:hover, button.primary:hover { border-color: var(--ink) }
-button.large, .button.large { min-height: 60px; padding: 16px 32px; font-size: var(--job) }
+button.large, .button.large { min-height: 48px; padding: 12px 26px; font-size: var(--job) }
 button:disabled { opacity: .45; cursor: default }
-select, input[type=text] { font: 500 var(--small) "Work Sans", system-ui, sans-serif; min-height: 44px; padding: 0 10px; border: 1px solid #8A9890; border-radius: var(--radius); background: var(--surface); color: var(--ink) }
+select, input[type=text] { font: 500 var(--small) "Work Sans", system-ui, sans-serif; min-height: 38px; padding: 0 10px; border: 1px solid #8A9890; border-radius: var(--radius); background: var(--surface); color: var(--ink) }
 
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 36px }
-.steps a { border-top: 4px solid var(--line); padding-top: 10px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: var(--small) }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 26px }
+.steps a { border-top: 4px solid var(--line); padding-top: 8px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: var(--small) }
 .steps a small { display: block; font-weight: 400 }
 .steps a.done { border-color: var(--accent) }
 .steps a[aria-current] { border-color: var(--ink); color: var(--ink) }
 
-.rows > * { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line) }
+.rows > * { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line) }
 .rows .grow { flex: 1; min-width: 0; overflow-wrap: anywhere }
 .foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 28px; flex-wrap: wrap }
-.box { background: var(--ground); border-radius: 14px; padding: 20px 24px; margin-bottom: 28px }
-section { margin-bottom: 40px }
+.box { background: var(--ground); border-radius: 14px; padding: 16px 20px; margin-bottom: 22px }
+section { margin-bottom: 30px }
 section h2 { margin-bottom: 8px }
 
-.deck { width: 640px; max-width: 100%; margin: 0 auto }
+.deck { width: 600px; max-width: 100%; margin: 0 auto }
 .deck h1 { font-size: var(--small); font-weight: 600; color: var(--muted); letter-spacing: 0; margin-bottom: 10px }
-.pile { position: relative; height: 540px }
-.card { position: absolute; inset: 0; padding: 28px 32px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 2px 10px rgba(16, 32, 26, .07); overflow: hidden auto; overflow-wrap: anywhere; transition: transform .3s ease, opacity .3s ease }
+.pile { position: relative; height: clamp(340px, 100vh - 290px, 520px) }
+.card { position: absolute; inset: 0; padding: 22px 26px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 2px 10px rgba(16, 32, 26, .07); overflow: hidden auto; overflow-wrap: anywhere; transition: transform .3s ease, opacity .3s ease }
 .card.top { cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; z-index: 2 }
 .card.top.drag { cursor: grabbing; transition: none }
 .card.next { transform: translateY(16px) scale(.97) }
 .card .name { font-size: var(--title); font-weight: 700; line-height: 1.2; letter-spacing: -.01em }
-.card h3 { font-size: var(--body); font-weight: 700; margin: 20px 0 4px }
-.card p { font-size: var(--small); line-height: 1.6 }
-.card > a { display: inline-block; padding: 10px 0; font-size: var(--small) }
-.facts { display: grid; grid-template-columns: 1fr 1.5fr 1fr 1fr; gap: 16px; margin-top: 20px; padding: 14px 0; border: solid var(--line); border-width: 1px 0; font-size: var(--small) }
+.card.next { overflow: hidden } .card.next::after { content: ""; position: absolute; inset: auto 0 0; height: 48px; background: var(--surface) }
+.card h3 { font-size: var(--body); font-weight: 700; margin: 14px 0 2px }
+.card p { font-size: var(--small); line-height: 1.5 }
+.card > a { display: inline-block; padding: 8px 0; font-size: var(--small) }
+.facts { display: grid; grid-template-columns: 1fr 1.5fr 1fr 1fr; gap: 16px; margin-top: 14px; padding: 10px 0; border: solid var(--line); border-width: 1px 0; font-size: var(--small) }
 .facts dt { color: var(--muted) } .facts dd { font-weight: 600; margin: 0 }
 .stamp { position: absolute; top: 24px; right: 24px; padding: 8px 18px; border-radius: var(--radius); color: var(--surface); font-size: var(--job); font-weight: 700; opacity: 0 }
-.choices { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; margin: 36px 0 14px }
+.choices { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; margin: 28px 0 10px }
 .hint { text-align: center }
 
-.table > * { display: grid; grid-template-columns: minmax(0, 1fr) 172px 100px 124px 172px; gap: 16px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line) }
+.table > * { display: grid; grid-template-columns: minmax(0, 1fr) 150px 80px 116px 152px; gap: 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line) }
 .table button { padding: 10px 6px; white-space: nowrap }
 .table .head { font-size: var(--small); color: var(--muted); padding: 8px 0 }
 .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: start }
@@ -84,12 +85,12 @@ section h2 { margin-bottom: 8px }
 .board li { background: var(--surface); border-radius: var(--radius); padding: 14px; margin-top: 10px; overflow-wrap: anywhere }
 .board select { width: 100%; margin-top: 10px }
 .add { display: flex; gap: 10px; margin-top: 16px } .add input { flex: 1; min-width: 0 }
-label.tick { display: flex; align-items: center; gap: 12px; min-height: 44px } label.tick input { width: 20px; height: 20px; accent-color: var(--accent) }
+label.tick { display: flex; align-items: center; gap: 10px; min-height: 36px } label.tick input { width: 18px; height: 18px; accent-color: var(--accent) }
 
-@media (max-width: 1100px) { main { padding: 32px 28px } .board { grid-template-columns: 1fr 1fr } nav { width: 210px }
+@media (max-width: 1100px) { main { padding: 24px } .board { grid-template-columns: 1fr 1fr } nav { width: 184px }
   .table .head { display: none } .table > * { display: flex; flex-wrap: wrap } .table > * > :first-child { flex: 1 0 100% } .table .gap { display: none } }
 @media (max-width: 760px) { body { display: block } nav { width: auto; padding: 16px; flex-flow: row wrap } nav b { width: 100%; padding: 0 8px 4px } nav hr { display: none }
-  main { padding: 24px 16px } h1, .card .name { font-size: 27px } .card { padding: 22px 20px } .facts { grid-template-columns: 1fr 1fr } .board { grid-template-columns: 1fr } .steps { gap: 6px } .rows > * { flex-wrap: wrap } }
+  main { padding: 24px 16px } h1, .card .name { font-size: 23px } .card { padding: 22px 20px } .facts { grid-template-columns: 1fr 1fr } .board { grid-template-columns: 1fr } .steps { gap: 6px } .rows > * { flex-wrap: wrap } }
 @media (prefers-reduced-motion: reduce) { .card { transition: none } }
 </style>
 </head>
@@ -237,20 +238,23 @@ function collect(d, f) {
   const start = (text, cls) => button(text, () => act("/api/run", {}), cls, { id: "run", disabled: missing.length > 0 })
   if (!d.run) {
     return [h("h1", {}, "Ready to look for new jobs?"),
-      h("p", { class: "lead" }, "We read your job emails, check your websites, and remove bad matches. Then you choose which ones to keep."),
+      h("p", { class: "lead" }, "We read your job emails, search job websites, and remove bad matches. This takes a few minutes. Then you choose which ones to keep."),
       first, start("Find today’s jobs", "primary large")]
   }
-  const names = { emails: "Reading job emails", replies: "Checking replies to your applications", sites: "Checking websites", details: "Reading job descriptions", ai: "AI check" }
+  const parts = { "Where we look": { emails: "1. Job emails", sites: "2. Websites that allow automatic reading", browser: "3. Websites that need a browser (Safari)" },
+    "Getting them ready": { replies: "Replies to your applications", details: "Job descriptions", ai: "AI check" } }
+  const search = d.run.search
   const words = { waiting: "Waiting", working: "Working…", done: "Done", failed: "Did not work" }
   return [h("h1", {}, f.running ? "Looking for new jobs" : d.problems.length ? "Some parts did not work" : "The search is done"),
-    h("p", { class: "lead" }, f.running ? "You can leave this page open and come back." : d.problems.length ? "The jobs that Shortlist found are saved. You can use them now, or try again." : "All the jobs are saved."),
+    h("p", { class: "lead" }, f.running ? "This takes a few minutes. A Safari window opens and closes by itself: leave it open." : d.problems.length ? "The jobs that Shortlist found are saved. You can use them now, or try again." : "All the jobs are saved."),
     !f.running && d.date === S.today && first,
     d.problems.length > 0 && h("section", { class: "box" }, h("h2", {}, "What did not work"), h("ul", { class: "rows" }, d.problems.map(p => h("li", {}, h("span", { class: "grow" }, h("strong", {}, p.where), h("br"), h("span", { class: "small" }, p.text)))))),
-    h("ul", { class: "rows" }, Object.entries(names).map(([k, name]) => {
-      const s = d.run.steps[k] || {}, state = !f.running && s.state !== "done" && s.state !== "failed" ? "Not finished" : words[s.state]
+    search && h("p", { class: "small", style: "margin-bottom:20px" }, h("strong", {}, "Words we search: "), search.words.join(", ") + (search.town ? `, around ${search.town}` : ""), h("span", { class: "muted" }, ". They come from your profile.")),
+    Object.entries(parts).map(([title, names]) => h("section", {}, h("h2", {}, title), h("ul", { class: "rows" }, Object.entries(names).filter(([k]) => d.run.steps[k]).map(([k, name]) => {
+      const s = d.run.steps[k], state = !f.running && s.state !== "done" && s.state !== "failed" ? "Not finished" : words[s.state]
       return h("li", {}, h("span", { class: "grow", style: s.state === "waiting" ? "color:var(--muted)" : "font-weight:600" }, name),
         h("span", { class: (s.state === "failed" ? "warn" : "muted") + " small" }, s.text || state))
-    })),
+    })))),
     !f.running && h("div", { class: "foot" }, d.date === S.today ? start(d.problems.length || f.waiting.length ? "Try again" : "Look again", "") : h("span"),
       f.good.length > 0 && go("Go to my jobs", link(d.date, "choose")))]
 }
@@ -401,7 +405,10 @@ function applications() {
 function settings() {
   const add = e => { e.preventDefault(); const url = $("site").value.trim(); if (url) { $("site").value = ""; act("/api/settings", { add: url }) } }
   return [h("h1", {}, "Settings"), h("p", { class: "lead" }, "Changes are saved automatically."),
-    h("section", {}, h("h2", {}, "Websites to check"),
+    h("section", {}, h("h2", {}, "Job websites to search"),
+      S.settings.boards.map(b => h("label", { class: "tick" }, h("input", { type: "checkbox", id: "w" + b.name, checked: b.on, onchange: x => act("/api/settings", { board: b.name, on: x.target.checked }) }), h("span", {}, b.name, b.safari && h("span", { class: "muted small" }, " (opens in Safari)")))),
+      h("p", { class: "small muted" }, "The websites that open in Safari do not want programs to read them. Shortlist reads a few pages, slowly. Turn one off if you prefer.")),
+    h("section", {}, h("h2", {}, "Company websites to check"),
       h("ul", { class: "rows" }, S.settings.websites.map(w => h("li", {}, h("span", { class: "grow" }, h("strong", {}, w.name), h("br"), out(w.url.replace(/^https?:\/\//, ""), w.url, { class: "small" })),
         button("Remove", () => act("/api/settings", { remove: w.url }), "", { "aria-label": "Remove " + w.name })))),
       h("form", { class: "add", onsubmit: add }, h("input", { type: "text", id: "site", inputmode: "url", autocomplete: "off", placeholder: "Paste a careers page link", "aria-label": "Careers page link" }), h("button", { class: "soft" }, "Add"))),

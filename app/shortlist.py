@@ -41,12 +41,34 @@ SETTINGS, PROFILE_FILE = ROOT / "settings.json", PROFILE / "profile.md"
 BB_FILE = Path.home() / "Library/Application Support/Shortlist/bb.json"
 PORT = int(os.environ.get("SHORTLIST_PORT", 8377))
 STATUSES = ["To send", "Sent", "Interview", "Closed"]
-STEPS = ["emails", "replies", "sites", "details", "ai"]
+STEPS = ["emails", "sites", "browser", "replies", "details", "ai"]
 UNKNOWN = "Not stated"
 BROWSERS = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Arc", "Vivaldi", "Opera"]
+# Job websites that Shortlist searches with a few job titles from the profile. `job` recognises the link of
+# one offer. `code` tells Claude where that link sits in the list. The ones with `safari` refuse programs,
+# so they open in the person's own browser, slowly and one page at a time. `closed`: the page of one offer
+# asks for a login (Indeed) or hides its text (France Travail), so only the search page is of use.
+# ponytail: French websites only. Add a line here for another country.
+BOARDS = [
+    {"name": "Meteojob", "host": "meteojob.com", "pages": 2, "job": r"/jobs/\d+", "code": "after each job title",
+     "url": "https://www.meteojob.com/jobs?what={words}&where={town}&page={page}"},
+    {"name": "Talent.com", "host": "talent.com", "pages": 2, "job": r"/view\?id=", "code": "at the end of each job",
+     "url": "https://fr.talent.com/jobs?k={words}&l={town}&date=7&p={page}"},
+    {"name": "Indeed", "host": "indeed.com", "pages": 1, "job": r"/(rc/clk|viewjob|pagead/clk)\?.*\bjk=",
+     "code": "after each job title", "safari": True, "closed": True,
+     "url": "https://fr.indeed.com/jobs?q={words}&l={town}&fromage=7"},
+    {"name": "HelloWork", "host": "hellowork.com", "pages": 1, "job": r"/emplois/\d+", "safari": True,
+     "code": "after each job title and company",
+     "url": "https://www.hellowork.com/fr-fr/emploi/recherche.html?k={words}&l={town}&d=w"},
+    {"name": "France Travail", "host": "francetravail.fr", "pages": 1, "job": r"/recherche/detail/\w+",
+     "code": "at the end of each job", "safari": True, "closed": True,
+     "url": "https://candidat.francetravail.fr/offres/recherche?motsCles={words}&lieux={area}"
+            "&offresPartenaires=true&emission=7"},
+]
 DEFAULT_SETTINGS = {
     "model": "sonnet",
     "websites": [],
+    "boards_off": [],
     "emails": [
         {"name": "LinkedIn", "on": True,
          "from": ["jobalerts-noreply@linkedin.com", "jobs-listings@linkedin.com"]},
@@ -63,6 +85,10 @@ os.environ["PATH"] = os.pathsep.join(
 
 class Problem(Exception):
     """An error with a message that a non-technical person can act on."""
+
+
+class Blocked(Problem):
+    """The website refuses programs. A real browser can still open it."""
 
 
 # ---------------------------------------------------------------- files
@@ -320,6 +346,7 @@ class SafeRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(SafeRedirect)
 BLOCKED = re.compile(r"checking your browser|verify you are human|captcha|unusual traffic|access denied|"
                      r"enable javascript", re.I)
+HUMAN = re.compile(r"just a moment|un instant|êtes (un )?humain|pas un robot|additional verification", re.I)
 
 
 def fetch(url):
@@ -334,8 +361,9 @@ def fetch(url):
                 raise Problem("The website asks for a login.")
             return body
     except urllib.error.HTTPError as e:
-        raise Problem("The website blocked the visit." if e.code in (401, 403, 429, 503)
-                      else f"The website answered with error {e.code}.")
+        if e.code in (401, 403, 429, 503):
+            raise Blocked("The website blocked the visit.")
+        raise Problem(f"The website answered with error {e.code}.")
     except (OSError, ValueError):
         raise Problem("The website did not answer.")
 
@@ -344,9 +372,10 @@ class Page(html.parser.HTMLParser):
     SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "template"}
     BLOCK = {"p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr", "section", "ul", "dt", "dd"}
 
-    def __init__(self, source):
+    def __init__(self, source, mark=None):
+        """`mark` gives a link a short code, which then shows up in the text after that link."""
         super().__init__()
-        self.skip, self.out, self.links, self.link = 0, [], [], None
+        self.skip, self.out, self.links, self.link, self.mark = 0, [], [], None, mark
         self.feed(source)
 
     def handle_starttag(self, tag, attrs):
@@ -363,7 +392,10 @@ class Page(html.parser.HTMLParser):
             self.skip = max(0, self.skip - 1)
         elif tag in self.BLOCK:
             self.out.append("\n")
-        if tag == "a":
+        if tag == "a" and self.link:
+            code = self.mark and not self.skip and self.mark(self.link[0])
+            if code:
+                self.out.append(f" [{code}] ")
             self.link = None
 
     def handle_data(self, data):
@@ -378,9 +410,75 @@ class Page(html.parser.HTMLParser):
         return "\n".join(x for x in lines if x)
 
 
-def description(url):
+# Safari comes with every Mac. Its address is set and its page is read: nothing is clicked or typed.
+SAFARI_OPEN = '''tell application "Safari"
+  make new document with properties {URL:"about:blank"}
+  return id of window 1
+end tell'''
+SAFARI_READ = '''on run {w, u}
+  tell application "Safari"
+    set t to current tab of window id (w as integer)
+    set URL of t to "about:blank"
+    delay 0.5
+    set URL of t to u
+    set lastCount to -1
+    repeat 20 times
+      delay 1
+      set newCount to 0
+      try
+        set newCount to length of (text of t as text)
+      end try
+      if newCount > 300 and newCount = lastCount then exit repeat
+      set lastCount to newCount
+    end repeat
+    return source of t
+  end tell
+end run'''
+SAFARI_CLOSE = '''on run {w}
+  tell application "Safari" to close window id (w as integer)
+end run'''
+
+
+class Safari:
+    """One visible Safari window, for websites that refuse programs. If a website asks for proof that a
+    person is there, Shortlist stops and leaves the window open for the person."""
+    window = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        if self.window:
+            with contextlib.suppress(Problem):  # The person already closed it.
+                self.script(SAFARI_CLOSE, self.window)
+
+    @staticmethod
+    def script(code, *args):
+        try:
+            done = subprocess.run(["osascript", "-e", code, *args], capture_output=True, text=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            raise Problem("Safari did not answer. If your Mac asks to control Safari, press Allow, then try again.")
+        if "-1743" in done.stderr:
+            raise Problem("Your Mac does not let Shortlist use Safari. Open System Settings, Privacy & Security, "
+                          "Automation, and turn on Safari for Terminal.")
+        if done.returncode:
+            raise Problem("The Safari window was closed or did not answer. Try again.")
+        return done.stdout.strip()
+
+    def read(self, url):
+        check_url(url)
+        self.window = self.window or self.script(SAFARI_OPEN)
+        source = self.script(SAFARI_READ, self.window, url)
+        text = Page(source).text
+        if len(text) < 1500 and (BLOCKED.search(text) or HUMAN.search(text)):
+            self.window = None  # The next website gets a new window.
+            raise Blocked("The website asks if you are a person. Answer it in the Safari window, then press Try again.")
+        return source
+
+
+def description(url, read=fetch):
     """The text of one job offer, or a Problem."""
-    source = fetch(url)
+    source = read(url)
     for block in re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", source, re.S | re.I):
         try:
             data = json.loads(block, strict=False)
@@ -492,7 +590,7 @@ def hide_links(text, links):
 
 class Run:
     def __init__(self, date):
-        self.date, self.settings = date, load_settings()
+        self.date, self.settings, self.blocked = date, load_settings(), []
 
     def step(self, name, state, text=""):
         with editing(self.date) as day:
@@ -517,8 +615,8 @@ class Run:
                     getattr(self, name)()
                 except Exception as e:  # One broken step must not stop the others.
                     self.step(name, "failed", "Did not work")
-                    self.problem({"emails": "Job emails", "replies": "Replies", "sites": "Websites",
-                                  "details": "Job descriptions", "ai": "AI check"}[name],
+                    self.problem({"emails": "Job emails", "sites": "Websites", "browser": "Websites in Safari",
+                                  "replies": "Replies", "details": "Job descriptions", "ai": "AI check"}[name],
                                  str(e) if isinstance(e, Problem) else f"Unexpected error: {e!r}")
         except Exception as e:
             self.problem("Shortlist", str(e) if isinstance(e, Problem) else f"Unexpected error: {e!r}")
@@ -579,7 +677,137 @@ class Run:
             raise failed
         self.step("emails", "done", jobs(total))
 
-    # 2. Replies to applications
+    # 2. Websites that let programs read them
+    def sites(self):
+        boards = self.boards(safari=False)
+        self.visit("sites", [(b["name"], lambda b=b: self.board(b, fetch)) for b in boards]
+                   + [(w["name"], lambda w=w: self.site(w, fetch)) for w in self.settings["websites"]])
+
+    # 3. Websites that refuse programs, in Safari
+    def browser(self):
+        with Safari() as safari:
+            self.visit("browser", [(b["name"], lambda b=b: self.board(b, safari.read)) for b in self.boards(safari=True)]
+                       + [(w["name"], lambda w=w: self.site(w, safari.read)) for w in self.blocked])
+
+    def boards(self, safari):
+        return [b for b in BOARDS if b.get("safari", False) == safari and b["name"] not in self.settings["boards_off"]]
+
+    def visit(self, step, places):
+        total, bad = 0, 0
+        for n, (name, work) in enumerate(places):
+            self.step(step, "working", f"{name}, {n + 1} of {len(places)}")
+            try:
+                total += work()
+            except Problem as e:
+                bad += 1
+                self.problem(name, str(e))
+        text = jobs(total) if places else "No websites"
+        self.step(step, "failed" if bad else "done", f"{text}, {bad} did not work" if bad else text)
+
+    def search(self):
+        """What to type in the search boxes. Asked once per run, and shown to the person."""
+        saved = load_day(self.date)["run"].get("search")
+        if saved:
+            return saved
+        a = ask_claude(
+            "DATA holds a person's profile. Prepare a search on French job websites.\n"
+            "words: 2 to 4 different job titles to type in the search box, best first. 1 to 3 plain words each, as "
+            "job ads in that place write them. No company, no town, nothing about the person.\n"
+            "town: the one town to search around, name only. area: the number of its French department, such as "
+            "75. Leave them empty if the profile names no place.",
+            {"profile": self.profile}, obj(words=many(TEXT), town=TEXT, area=TEXT))
+        words = [w.strip()[:50] for w in a.get("words", []) if w.strip()][:4]
+        if not words:
+            raise Problem("Write in your profile which job you want.")
+        area = a["area"].strip().upper()
+        saved = {"words": words, "town": a["town"].strip()[:50],
+                 "area": area + "D" if re.fullmatch(r"\d{2,3}|2[AB]", area) else ""}
+        with editing(self.date) as day:
+            day["run"]["search"] = saved
+        return saved
+
+    def board(self, board, read):
+        """Searches one job website with each job title, then lets Claude keep the offers that could suit."""
+        search, codes, results, shown, stop = self.search(), {}, [], 0, False
+        seen = {j["link"] for d in all_days() for j in d["jobs"]}
+
+        for words in search["words"]:
+            if stop:
+                break
+            for page in range(1, board["pages"] + 1):
+                url = board["url"].format(page=page, area=search["area"], words=urllib.parse.quote_plus(words),
+                                          town=urllib.parse.quote_plus(search["town"]))
+                here = set()
+
+                def mark(href):
+                    link = clean_url(urllib.parse.urljoin(url, href))
+                    if re.search(board["job"], href) and host(link).endswith(board["host"]):
+                        here.add(link)
+                        return None if link in seen else codes.setdefault(link, f"L{len(codes) + 1}")
+                known = len(codes)
+                try:
+                    text = Page(read(url), mark).text
+                except Problem as e:
+                    if not results:
+                        raise
+                    self.problem(board["name"], f"Only a part was read. {e}")
+                    stop = True
+                    break
+                shown += len(here)
+                if len(codes) > known:
+                    results.append({"searched": words, "page": text[:25000]})
+                time.sleep(1)
+                if len(here) < 10:
+                    break  # A short page is the last one.
+        if not shown:
+            raise Problem(f"The website showed no jobs for: {', '.join(search['words'])}.")
+        links, found = {code: link for link, code in codes.items()}, []
+        for group in batches(results, 60000, 8):
+            answer = ask_claude(
+                "DATA holds a person's profile and search results from a job website. The code of a job, such as "
+                f"[L12], comes {board['code']}. `jobs`: the offers whose title and place could suit this person, best "
+                "first, 15 at most, each job once. List only jobs that have a code. Leave out jobs in places the "
+                "person clearly cannot go to. When unsure, include the job. Copy title, company and place from the "
+                "page. `link` is the code, for example L12. `facts` is all that the page says about this one job: pay, "
+                "contract, hours, and the start of the description. Never invent anything.",
+                {"profile": self.profile, "results": group},
+                obj(jobs=many(obj(title=TEXT, company=TEXT, place=TEXT, link=TEXT, facts=TEXT))))
+            found += [{**j, "link": links[j["link"].strip("[]")], "source": board["name"]}
+                      for j in answer.get("jobs", [])[:15] if j["link"].strip("[]") in links]
+        with editing(self.date) as day:
+            return add_jobs(day, found)
+
+    def site(self, site, read):
+        try:
+            offers = site_offers(site["url"], read)
+        except Blocked:
+            if read is not fetch:
+                raise
+            self.blocked.append(site)  # The Safari step tries it again.
+            return 0
+        seen = {j["link"] for d in all_days() for j in d["jobs"]}
+        offers = [o for o in offers if o["link"] not in seen]
+        if len(offers) > 1500:
+            self.problem(site["name"], "This page lists more than 1,500 links. Shortlist read the first 1,500. "
+                                       "Add a page with fewer jobs, for example one town.")
+            offers = offers[:1500]
+        if not offers:
+            return 0
+        answer = ask_claude(
+            "DATA holds the links found on one careers page, and a person's profile. `offers`: how many of the "
+            "links are job offers. `jobs`: the job offers whose title and place could suit this person, best "
+            "first, 30 at most. Leave out jobs in places the person clearly cannot go to. When unsure, include the "
+            "job. Leave company or place empty if not shown.",
+            {"profile": self.profile, "links": [{"n": i, "text": o["text"]} for i, o in enumerate(offers)]},
+            obj(offers=INT, jobs=many(obj(n=INT, title=TEXT, company=TEXT, place=TEXT))))
+        if not answer.get("offers"):
+            raise Problem("Shortlist found no jobs on this page. Use the page that lists the open jobs.")
+        found = [{**j, "company": j["company"] or site["name"], "source": site["name"],
+                  "link": offers[j["n"]]["link"]} for j in answer["jobs"][:30] if 0 <= j["n"] < len(offers)]
+        with editing(self.date) as day:
+            return add_jobs(day, found)
+
+    # 4. Replies to applications
     def replies(self):
         days = all_days()
         apps = [j for d in days for j in d["jobs"] if j["choice"] == "kept" and j["status"] != "Closed"]
@@ -644,68 +872,37 @@ class Run:
             job.update(status=status, status_at=mail["date"], note="email received", mail=mail)
             return True
 
-    # 3. Websites
-    def sites(self):
-        sites, total, bad = self.settings["websites"], 0, 0
-        for n, site in enumerate(sites):
-            self.step("sites", "working", f"{n + 1} of {len(sites)}")
-            try:
-                total += self.site(site)
-            except Problem as e:
-                bad += 1
-                self.problem(site["name"], str(e))
-        text = jobs(total) if sites else "No websites yet"
-        self.step("sites", "failed" if bad else "done", f"{text}, {bad} did not work" if bad else text)
-
-    def site(self, site):
-        offers = site_offers(site["url"])
-        seen = {j["link"] for d in all_days() for j in d["jobs"]}
-        offers = [o for o in offers if o["link"] not in seen]
-        if len(offers) > 1500:
-            self.problem(site["name"], "This page lists more than 1,500 links. Shortlist read the first 1,500. "
-                                       "Add a page with fewer jobs, for example one town.")
-            offers = offers[:1500]
-        if not offers:
-            return 0
-        answer = ask_claude(
-            "DATA holds the links found on one careers page, and a person's profile. `offers`: how many of the "
-            "links are job offers. `jobs`: the job offers whose title and place could suit this person, best "
-            "first, 15 at most. Leave out jobs in places the person clearly cannot go to. When unsure, include the job. Leave company or place empty if not shown.",
-            {"profile": self.profile, "links": [{"n": i, "text": o["text"]} for i, o in enumerate(offers)]},
-            obj(offers=INT, jobs=many(obj(n=INT, title=TEXT, company=TEXT, place=TEXT))))
-        if not answer.get("offers"):
-            raise Problem("Shortlist found no jobs on this page. Use the page that lists the open jobs.")
-        found = [{**j, "company": j["company"] or site["name"], "source": site["name"],
-                  "link": offers[j["n"]]["link"]} for j in answer["jobs"][:15] if 0 <= j["n"] < len(offers)]
-        with editing(self.date) as day:
-            return add_jobs(day, found)
-
-    # 4. Descriptions
+    # 5. Descriptions
     def details(self):
         todo = [j for j in load_day(self.date)["jobs"] if j["details"] is None]
         ok, blocked = 0, {}
-        for n, job in enumerate(todo):
-            self.step("details", "working", f"{n + 1} of {len(todo)}")
-            site, text, state = host(job["link"]), None, "no link"
-            if job["link"] and blocked.get(site, 0) < 2:
-                try:
-                    text, state = description(job["link"]), "ok"
-                    ok += 1
-                except Problem as e:
-                    state = str(e)
-                    blocked[site] = blocked.get(site, 0) + 1
-                time.sleep(1)  # One page per second, so websites are not overloaded.
-            elif job["link"]:
-                state = "The website blocked the visit."
-            with editing(self.date) as day:
-                find(day, job["id"]).update(description=text, details=state)
+        hosts = tuple(b["host"] for b in self.boards(safari=True))
+        closed = tuple(b["host"] for b in BOARDS if b.get("closed"))
+        with Safari() as safari:
+            for n, job in enumerate(todo):
+                self.step("details", "working", f"{n + 1} of {len(todo)}")
+                site, text, state = host(job["link"]), None, "no link"
+                if site.endswith(closed):
+                    state = "The website does not show the description."
+                elif job["link"] and blocked.get(site, 0) < 2:
+                    try:
+                        text, state = description(job["link"], safari.read if site.endswith(hosts) else fetch), "ok"
+                        ok += 1
+                    except Problem as e:
+                        state = str(e)
+                        blocked[site] = blocked.get(site, 0) + 1
+                    time.sleep(1)  # One page per second, so websites are not overloaded.
+                elif job["link"]:
+                    state = "The website blocked the visit."
+                with editing(self.date) as day:
+                    find(day, job["id"]).update(description=text, details=state)
         self.step("details", "done", f"{ok} of {len(todo)} read" if todo else "Nothing new")
 
-    # 5. AI check
+    # 6. AI check
     def ai(self):
         todo = [j for d in all_days() for j in d["jobs"] if not j["checked"]]
         items = [{"id": j["id"], "title": j["title"], "company": j["company"], "place": j["place"],
-                  "from_email": j["facts"], "description": (j["description"] or "")[:7000]} for j in todo]
+                  "from_list": j["facts"], "description": (j["description"] or "")[:7000]} for j in todo]
         done, passed, failed = 0, 0, None
         self.step("ai", "working", f"0 of {len(todo)}")
         with ThreadPoolExecutor(3) as pool:
@@ -757,25 +954,56 @@ def jobs(n):
     return f"{n} new job" + ("" if n == 1 else "s")
 
 
-def site_offers(url):
-    """Links on a careers page. Three common systems offer a public list made for programs."""
-    m = re.search(r"greenhouse\.io/(?:embed/job_board\?for=)?([\w-]+)", url)
-    if m:
-        data = json.loads(fetch(f"https://boards-api.greenhouse.io/v1/boards/{m.group(1)}/jobs"))
+FEEDS = re.compile(r"(?P<greenhouse>(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/(?:embed/job_board(?:/js)?\?for=)?)([\w-]+)"
+                   r"|(?P<ashby>jobs\.ashbyhq\.com/)([^/?#\"'\s]+)|(?P<lever>jobs\.(?:eu\.)?lever\.co/)([\w-]+)")
+MORE = re.compile(r"^(next|suivante?|page suivante|›|»|>|\d{1,2})$|\b(all|open|view|see|our) (open )?(jobs|roles|positions|offers)\b|"
+                  r"\b(toutes|voir|consulter|nos) (toutes )?(les |nos )?(offres|postes)\b", re.I)
+
+
+def feed(text):
+    """Three common hiring systems offer a public list made for programs. None if the text names none of them."""
+    m = FEEDS.search(text)
+    if not m:
+        return None
+    name = next(x for x in (m.group(2), m.group(4), m.group(6)) if x)
+    if m.group("greenhouse"):
+        data = json.loads(fetch(f"https://boards-api.greenhouse.io/v1/boards/{name}/jobs"))
         return [{"text": f"{j['title']} | {j['location']['name']}", "link": j["absolute_url"]} for j in data["jobs"]]
-    m = re.search(r"jobs\.ashbyhq\.com/([^/?#]+)", url)
-    if m:
-        data = json.loads(fetch(f"https://api.ashbyhq.com/posting-api/job-board/{m.group(1)}"))
+    if m.group("ashby"):
+        data = json.loads(fetch(f"https://api.ashbyhq.com/posting-api/job-board/{name}"))
         return [{"text": f"{j['title']} | {j['location']}", "link": j["jobUrl"]} for j in data["jobs"]]
-    m = re.search(r"jobs\.(eu\.)?lever\.co/([\w-]+)", url)
-    if m:
-        data = json.loads(fetch(f"https://api.{m.group(1) or ''}lever.co/v0/postings/{m.group(2)}?mode=json"))
-        return [{"text": f"{j['text']} | {j['categories'].get('location', '')}", "link": j["hostedUrl"]} for j in data]
-    out = {}
-    for href, text in Page(fetch(url)).links:
-        text, link = re.sub(r"\s+", " ", text).strip(), urllib.parse.urljoin(url, href)
-        if len(text) > 3 and link.startswith("http"):
-            out.setdefault(clean_url(link), text[:200])
+    data = json.loads(fetch(f"https://api.{'eu.' if '.eu.' in m.group('lever') else ''}lever.co/v0/postings/{name}?mode=json"))
+    return [{"text": f"{j['text']} | {j['categories'].get('location', '')}", "link": j["hostedUrl"]} for j in data]
+
+
+def site_offers(url, read=fetch):
+    """The links on a careers page, then on up to 5 more pages of the same website that list jobs."""
+    found = feed(url)
+    if found is not None:
+        return found
+    out, todo, done = {}, [url], set()
+    while todo and len(done) < 6:
+        page = todo.pop(0)
+        done.add(page)
+        try:
+            source = read(page)
+        except Problem:
+            if page == url:
+                raise
+            continue
+        with contextlib.suppress(Problem, ValueError, KeyError, TypeError):  # Then the links are enough.
+            found = feed(source)
+            if found:
+                return found
+        for href, text in Page(source).links:
+            text, link = re.sub(r"\s+", " ", text).strip(), clean_url(urllib.parse.urljoin(page, href).split("#")[0])
+            if not link.startswith("http"):
+                continue
+            if MORE.search(text) and host(link) == host(url) and link not in done and link not in todo:
+                todo.append(link)
+            if len(text) > 3:
+                out.setdefault(link, text[:200])
+        time.sleep(1)
     if len(out) < 3:
         raise Problem("Shortlist cannot read this page. Use the website's email alerts instead.")
     return [{"text": text, "link": link} for link, text in out.items()]
@@ -919,6 +1147,8 @@ def change_settings(change):
             for source in s["emails"]:
                 if source["name"] == change["email"]:
                     source["on"] = bool(change["on"])
+        elif change.get("board") in [b["name"] for b in BOARDS]:
+            s["boards_off"] = [n for n in s["boards_off"] if n != change["board"]] + ([] if change["on"] else [change["board"]])
         write_json(SETTINGS, s)
 
 
@@ -968,7 +1198,10 @@ def state(date):
                                                           "status_at", "mail")}}
                   for d in days for j in d["jobs"] if j["choice"] == "kept"],
         "check_mails": [{"day": d["date"], **m} for d in days for m in d["check_mails"]],
-        "settings": {"websites": s["websites"], "emails": [{k: e[k] for k in ("name", "on")} for e in s["emails"]]},
+        "settings": {"websites": s["websites"],
+                     "boards": [{"name": b["name"], "safari": b.get("safari", False), "on": b["name"] not in s["boards_off"]}
+                                for b in BOARDS],
+                     "emails": [{k: e[k] for k in ("name", "on")} for e in s["emails"]]},
         "profile": {"ready": profile_ready(), "files": profile_files()},
     }
 

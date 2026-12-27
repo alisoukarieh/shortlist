@@ -19,7 +19,12 @@ Double-click `Start.command`. The page opens at http://127.0.0.1:8377.
 ## Good to know
 
 - `days/` holds one file per day. Copy the whole folder to make a backup.
-- Some websites (Indeed, HelloWork, Welcome to the Jungle) block automatic reading. The card then uses the email text and the **Open job** link.
+- Collect has three parts: job emails, then websites that let programs read them (Meteojob, Talent.com, company pages),
+  then websites that refuse programs (Indeed, HelloWork, France Travail). Those open in a Safari window, a few pages, slowly.
+- These last websites ask programs not to read their search pages. Turn them off in Settings if you prefer.
+- The first time, the Mac asks if Terminal can control Safari. Press **Allow**.
+- If a website asks if you are a person, answer in the Safari window, then press **Try again**.
+- Indeed and France Travail show only the start of a description. The card then has an **Open job** link.
 - LinkedIn's rules do not allow automatic reading. Shortlist opens each job page once, without your account, and stops when LinkedIn says no.
 - Claude is told to never press Send. This is an instruction, not a lock, so watch the form.
 
